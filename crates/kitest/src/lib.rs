@@ -11,7 +11,7 @@ mod stimulus;
 
 pub use analysis::{
     Check, Frequency, OperatingPoint, Response, Signal, Spectra, Tolerance,
-    Tone, Transient, Voltage,
+    Tone, Transient, Voltage, node_key,
 };
 pub use check::{
     CheckError, ExpectError, Expectation, Outcome, Report, Waveform,

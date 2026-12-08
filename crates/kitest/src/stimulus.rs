@@ -167,6 +167,14 @@ impl TranSource {
         }
     }
 
+    pub(crate) fn node(&self) -> &str {
+        &self.node
+    }
+
+    pub(crate) fn is_time_varying(&self) -> bool {
+        !matches!(self.excitation, Excitation::Dc { .. })
+    }
+
     /// Drive `node` with a sine waveform.
     pub fn sin(node: &str, sin: Sin) -> Self {
         Self {

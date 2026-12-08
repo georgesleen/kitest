@@ -432,14 +432,22 @@ struct PyCapture {
 #[gen_stub_pymethods]
 #[pymethods]
 impl PyCapture {
-    /// Attach `check` to `trace`.
+    /// Attach `check` to `trace`, a SPICE node or schematic net name.
     fn expect(&mut self, trace: &str, check: &PyCheck) -> PyResult<()> {
-        if !self.inner.trace_names().contains(&trace) {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "capture has no trace {trace}"
-            )));
-        }
-        let expectations = check.inner.expectations(trace);
+        let names = self.inner.trace_names();
+        let resolved = if names.contains(&trace) {
+            trace.to_owned()
+        } else {
+            let key = ::kitest::node_key(trace);
+            if names.contains(&key.as_str()) {
+                key
+            } else {
+                return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "capture has no trace {trace}"
+                )));
+            }
+        };
+        let expectations = check.inner.expectations(&resolved);
         if expectations.is_empty() {
             return Err(pyo3::exceptions::PyValueError::new_err(
                 "check has no region to draw",

@@ -55,7 +55,13 @@ impl Backend for Ngspice {
         params: Tran,
     ) -> Result<Transient, NgspiceError> {
         let deck = inject_tran(netlist, sources, params.step_seconds());
-        transient(self.run_raw(&deck, &tran_command(&params))?)
+        let inputs = sources
+            .iter()
+            .filter(|source| source.is_time_varying())
+            .map(|source| crate::node_key(source.node()))
+            .collect();
+        Ok(transient(self.run_raw(&deck, &tran_command(&params))?)?
+            .with_inputs(inputs))
     }
 
     fn run_ac(

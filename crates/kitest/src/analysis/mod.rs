@@ -52,6 +52,7 @@ impl OperatingPoint {
 pub struct Transient {
     time: Vec<f64>,
     signals: BTreeMap<String, Vec<f64>>,
+    inputs: Vec<String>,
 }
 
 impl Transient {
@@ -59,7 +60,16 @@ impl Transient {
         time: Vec<f64>,
         signals: BTreeMap<String, Vec<f64>>,
     ) -> Self {
-        Self { time, signals }
+        Self {
+            time,
+            signals,
+            inputs: Vec::new(),
+        }
+    }
+
+    pub(crate) fn with_inputs(mut self, inputs: Vec<String>) -> Self {
+        self.inputs = inputs;
+        self
     }
 
     /// Waveform at `node`, a SPICE node or schematic net name, or `None` if
@@ -85,7 +95,7 @@ impl Transient {
 
     /// Every node's waveform as a scope capture named `name`.
     pub fn capture(&self, name: impl Into<String>) -> Capture {
-        Capture::new(
+        let mut capture = Capture::new(
             name,
             Data::Transient {
                 time: self.time.clone(),
@@ -98,7 +108,9 @@ impl Transient {
                     })
                     .collect(),
             },
-        )
+        );
+        capture.inputs = self.inputs.clone();
+        capture
     }
 }
 
@@ -153,6 +165,10 @@ impl Spectra {
 
 /// The result key for `node`: ngspice lowercases node names, and a schematic
 /// net name becomes its SPICE node the same way the netlist renames it.
-pub(crate) fn key(node: &str) -> String {
+pub fn node_key(node: &str) -> String {
     crate::kicad::node_name(node).to_lowercase()
+}
+
+pub(crate) fn key(node: &str) -> String {
+    node_key(node)
 }

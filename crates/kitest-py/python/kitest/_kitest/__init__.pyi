@@ -65,7 +65,7 @@ class Capture:
     """
     def expect(self, trace: builtins.str, check: Check) -> None:
         r"""
-        Attach `check` to `trace`.
+        Attach `check` to `trace`, a SPICE node or schematic net name.
         """
     def save(self, path: builtins.str) -> None:
         r"""

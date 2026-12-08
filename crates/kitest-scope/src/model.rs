@@ -30,11 +30,13 @@ impl Model {
     /// When the capture cannot be read.
     pub fn load(path: &Path) -> Result<Self, FileError> {
         let capture = Capture::load(path)?;
-        let (names, view) = family_view(std::slice::from_ref(&capture));
+        let (names, mut view) = family_view(std::slice::from_ref(&capture));
+        let shown = initial_shown(std::slice::from_ref(&capture), &names);
+        view.fit(&shown);
         let mut model = Self {
             path: path.to_path_buf(),
             capture_name: capture.name.clone(),
-            shown: vec![true; names.len()],
+            shown,
             names,
             view,
             derived: None,
@@ -283,21 +285,28 @@ impl Model {
         } else {
             self.family = vec![capture];
         }
-        let (names, view) = family_view(&self.family);
-        let shown: Vec<bool> = names
-            .iter()
-            .map(|name| {
-                self.names
-                    .iter()
-                    .position(|old| old == name)
-                    .and_then(|index| self.shown.get(index).copied())
-                    .unwrap_or(true)
-            })
-            .collect();
+        let (names, mut view) = family_view(&self.family);
+        let shown: Vec<bool> = if same {
+            let defaults = initial_shown(&self.family, &names);
+            names
+                .iter()
+                .zip(defaults)
+                .map(|(name, default)| {
+                    self.names
+                        .iter()
+                        .position(|old| old == name)
+                        .and_then(|index| self.shown.get(index).copied())
+                        .unwrap_or(default)
+                })
+                .collect()
+        } else {
+            initial_shown(&self.family, &names)
+        };
         let name = self.view_name();
         if same {
             self.view.replace(view, &shown, false);
         } else {
+            view.fit(&shown);
             self.view = view;
         }
         self.modified = modified(path);
@@ -425,6 +434,43 @@ fn initial_spectrum(capture: &Capture) -> bool {
             .expectations
             .iter()
             .all(|expectation| expectation.region.is_spectral())
+}
+
+/// Which traces start visible when a capture opens: traces with expectations
+/// attached (plus any time-varying stimulus inputs); otherwise, in a large
+/// KiCad capture, the named schematic nets (`/...`); otherwise all traces.
+fn initial_shown(family: &[Capture], names: &[String]) -> Vec<bool> {
+    let featured: Vec<String> = family
+        .iter()
+        .flat_map(|capture| {
+            let suffix = capture
+                .corner
+                .as_deref()
+                .map_or_else(String::new, |corner| format!(" [{corner}]"));
+            capture
+                .expectations
+                .iter()
+                .map(|expectation| expectation.trace.as_str())
+                .chain(capture.inputs.iter().map(String::as_str))
+                .map(move |trace| format!("{trace}{suffix}"))
+        })
+        .collect();
+    if !featured.is_empty() {
+        let shown: Vec<bool> = names
+            .iter()
+            .map(|name| featured.iter().any(|target| target == name))
+            .collect();
+        if shown.iter().any(|&flag| flag) {
+            return shown;
+        }
+    }
+    const LARGE_CAPTURE: usize = 8;
+    if names.len() > LARGE_CAPTURE
+        && names.iter().any(|name| name.starts_with('/'))
+    {
+        return names.iter().map(|name| name.starts_with('/')).collect();
+    }
+    vec![true; names.len()]
 }
 
 /// `path`'s last modification time, if it can be read.

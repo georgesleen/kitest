@@ -421,27 +421,60 @@ impl eframe::App for Scope {
         });
         egui::Panel::left("traces").show(ui, |ui| {
             ui.heading("Traces");
-            for (index, (name, &shown)) in self
-                .model
-                .names()
-                .iter()
-                .zip(self.model.shown())
-                .enumerate()
-            {
-                let mut checked = shown;
-                if ui
-                    .checkbox(
-                        &mut checked,
-                        egui::RichText::new(name).color(plot::color(index)),
-                    )
-                    .changed()
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let mut internal = Vec::new();
+                for (index, (name, &shown)) in self
+                    .model
+                    .names()
+                    .iter()
+                    .zip(self.model.shown())
+                    .enumerate()
                 {
-                    commands.push(Command::Show {
-                        trace: name.clone(),
-                        shown: checked,
+                    if is_internal_trace(name) {
+                        internal.push((index, name, shown));
+                        continue;
+                    }
+                    let mut checked = shown;
+                    if ui
+                        .checkbox(
+                            &mut checked,
+                            egui::RichText::new(name).color(plot::color(index)),
+                        )
+                        .changed()
+                    {
+                        commands.push(Command::Show {
+                            trace: name.clone(),
+                            shown: checked,
+                        });
+                    }
+                }
+                if !internal.is_empty() {
+                    ui.add_space(6.0);
+                    egui::CollapsingHeader::new(format!(
+                        "Internal ({})",
+                        internal.len()
+                    ))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        for (index, name, shown) in internal {
+                            let mut checked = shown;
+                            if ui
+                                .checkbox(
+                                    &mut checked,
+                                    egui::RichText::new(name)
+                                        .color(plot::color(index)),
+                                )
+                                .changed()
+                            {
+                                commands.push(Command::Show {
+                                    trace: name.clone(),
+                                    shown: checked,
+                                });
+                            }
+                        }
                     });
                 }
-            }
+            });
         });
         for command in commands {
             self.run(&ctx, command);
@@ -478,4 +511,16 @@ impl eframe::App for Scope {
             }
         }
     }
+}
+
+/// Whether `name` is an auto-generated KiCad net or a SPICE subcircuit
+/// internal node rather than a named schematic net.
+fn is_internal_trace(name: &str) -> bool {
+    if name.starts_with('/') {
+        return false;
+    }
+    name.starts_with("net-_")
+        || name.starts_with("unconnected-")
+        || name.contains('.')
+        || name.contains('#')
 }

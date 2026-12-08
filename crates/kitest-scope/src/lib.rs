@@ -26,6 +26,9 @@ pub struct Capture {
     /// What the run was checked for, drawn over the traces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expectations: Vec<Expectation>,
+    /// Time-varying stimulus nodes that drove the run, if any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<String>,
 }
 
 /// A capture's traces over its axis.
@@ -127,6 +130,7 @@ impl Capture {
             corner: None,
             data,
             expectations: Vec::new(),
+            inputs: Vec::new(),
         }
     }
 
@@ -273,6 +277,7 @@ mod tests {
                     high: 3.0,
                 },
             }],
+            inputs: Vec::new(),
         }
     }
 
