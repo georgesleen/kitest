@@ -154,10 +154,35 @@ example with the Value of `Q1` set to `MYNPN` and no project library:
 ```
 
 A part with no `Sim.Library`, no `Sim.Device`, and no library entry for
-its Value stops kitest:
+its Value stops kitest (except unmodeled connectors and mechanical symbols
+such as `J*`, `TP*`, `H*`, `MH*`, and `FID*`, which are treated as open
+ports so you can still inject stimulus onto their nets):
 
 ```text
 $ kitest
 error: cannot simulate 1 part:
-  - Q1 has no simulation model: it has no Sim.Library or Sim.Device, and no model library covers its value "MYNPN"; assign it a model file in KiCad's Simulation Model dialog, add the model to a [models] library in kitest.toml, or exclude Q1 from simulation
+  - U1 has no simulation model: it has no Sim.Library or Sim.Device, and no model library covers its value "MYIC"; assign it a model file in KiCad's Simulation Model dialog, add the model to a [models] library in kitest.toml, or exclude U1 from simulation
 ```
+
+## LTspice backend (encrypted & vendor PSpice models)
+
+`kitest.Ngspice()` is the default backend, but you can swap in
+`kitest.Ltspice()` (or the `ltspice` fixture from `kitest.pytest_plugin`)
+with the same `run_op`, `run_tran`, and `run_ac` API when a schematic links
+an LTspice-encrypted model (e.g. onsemi, ADI) or an unencrypted vendor
+PSpice model:
+
+```python
+import kitest
+
+design = kitest.export_design("board.kicad_sch")
+netlist = design.netlist().text()
+
+lt = kitest.Ltspice()
+op = lt.run_op(netlist, [kitest.DcSupply("/VIN", 20.0)])
+assert op.node("/VOUT").near(5.0, kitest.Tolerance.percent(2.0))
+```
+
+On Linux, `kitest.Ltspice()` invokes `ltspice -ascii -b` and automatically
+translates absolute POSIX `.include` / `.lib` paths into Wine `Z:\...`
+paths. Pass `kitest.Ltspice("/path/to/ltspice")` to use a custom binary.
