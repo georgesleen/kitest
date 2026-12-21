@@ -58,12 +58,14 @@ impl Design {
                     reference: component.reference.clone(),
                 })
                 .and_then(|part| element(component, part, libraries, &nodes));
-            let element = match resolved {
+            let Some(element) = (match resolved {
                 Ok(element) => element,
                 Err(error) => {
                     errors.push(error);
                     continue;
                 }
+            }) else {
+                continue;
             };
             lines.push(element.line);
             if element.defaulted {
@@ -393,9 +395,9 @@ mod tests {
     #[test]
     fn reports_every_part_that_cannot_be_simulated_at_once() {
         let design = design(vec![
-            component("J1", "Conn_01x02", "J", &["a", "0"]),
+            component("U1", "MysteryIC", "U", &["a", "0"]),
             component("R1", "1k", "R", &["a", "0"]),
-            component("J2", "Conn_01x02", "J", &["b", "0"]),
+            component("U2", "MysteryIC", "U", &["b", "0"]),
         ]);
         let Err(NetlistError::Parts(errors)) = design.netlist(&[]) else {
             panic!("errors not collected");
@@ -404,7 +406,7 @@ mod tests {
         let message = NetlistError::Parts(errors).to_string();
         assert!(message.starts_with("cannot simulate 2 parts:"), "{message}");
         assert!(
-            message.contains("J1") && message.contains("J2"),
+            message.contains("U1") && message.contains("U2"),
             "{message}"
         );
     }

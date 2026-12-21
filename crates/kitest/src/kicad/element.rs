@@ -36,19 +36,20 @@ pub(crate) struct Element<'a> {
     pub(crate) transistor: Option<Transistor>,
 }
 
-/// `component` as a SPICE element, with nets named by `nodes`.
+/// `component` as a SPICE element, with nets named by `nodes`, or `None` if it
+/// is an unmodeled mechanical or connector boundary part left open.
 pub(crate) fn element<'a>(
     component: &Component,
     part: &LibraryPart,
     libraries: &'a [ModelLibrary],
     nodes: &BTreeMap<&str, Cow<'_, str>>,
-) -> Result<Element<'a>, NetlistError> {
+) -> Result<Option<Element<'a>>, NetlistError> {
     let sim_device = component.fields.get(SIM_DEVICE).map(String::as_str);
     if let Some(own) = own_model(component, part, sim_device, nodes) {
-        return own;
+        return own.map(Some);
     }
     if let Some(passive) = Passive::of(component, sim_device) {
-        return passive.element(component, part, nodes);
+        return passive.element(component, part, nodes).map(Some);
     }
     let entry = libraries
         .iter()
@@ -61,9 +62,31 @@ pub(crate) fn element<'a>(
             Cow::Borrowed(&entry.card),
             sim_device,
             nodes,
-        ),
-        None => defaulted(component, part, sim_device, nodes),
+        )
+        .map(Some),
+        None if sim_device.is_none()
+            && !part.fields.contains_key(SIM_DEVICE)
+            && is_open_boundary(component) =>
+        {
+            Ok(None)
+        }
+        None => defaulted(component, part, sim_device, nodes).map(Some),
     }
+}
+
+/// Whether an unmodeled part is a connector or mechanical symbol (`J`, `TP`,
+/// `H`, `MH`, `FID`) that contributes no electrical element of its own, leaving
+/// its attached nets open for external stimulus.
+fn is_open_boundary(component: &Component) -> bool {
+    let prefix = component
+        .reference
+        .split(|character: char| !character.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default();
+    matches!(
+        prefix.to_ascii_uppercase().as_str(),
+        "J" | "TP" | "H" | "MH" | "FID"
+    )
 }
 
 /// `component` bound to the model its `Sim.Library` file defines, as KiCad's
@@ -573,6 +596,7 @@ mod tests {
         libraries: &'a [ModelLibrary],
     ) -> Result<Element<'a>, NetlistError> {
         element(component, part, libraries, &nodes(component))
+            .map(|item| item.expect("expected an element, not an open port"))
     }
 
     const TWO_PINS: &[(&str, &str)] = &[("1", ""), ("2", "")];
@@ -711,12 +735,12 @@ mod tests {
 
     #[test]
     fn a_part_with_no_model_says_how_to_fix_it() {
-        let connector = component("J1", "Conn_01x02", &[], &["1", "2"]);
-        let error = resolve(&connector, &part(TWO_PINS), &[]).unwrap_err();
+        let ic = component("U1", "MysteryIC", &[], &["1", "2"]);
+        let error = resolve(&ic, &part(TWO_PINS), &[]).unwrap_err();
         let message = error.to_string();
         assert!(matches!(error, NetlistError::NoModel { .. }));
         assert!(
-            message.contains("J1") && message.contains("exclude"),
+            message.contains("U1") && message.contains("exclude"),
             "{message}"
         );
     }
@@ -827,5 +851,28 @@ mod tests {
             resolve(&transistor, &part(&pins), &[ModelLibrary::bundled()]),
             Err(NetlistError::MissingRole { role, .. }) if role == "C"
         ));
+    }
+
+    #[test]
+    fn unmodeled_connectors_and_mechanical_parts_are_skipped_as_open_ports() {
+        for reference in ["J3", "TP1", "H1", "MH2", "FID1"] {
+            let connector =
+                component(reference, "Conn_01x02", &[], &["1", "2"]);
+            let resolved =
+                element(&connector, &part(TWO_PINS), &[], &nodes(&connector))
+                    .expect("open boundary");
+            assert!(resolved.is_none(), "{reference} should be skipped");
+        }
+        // A J-prefixed JFET with Sim.Device still simulates.
+        let jfet = component(
+            "J1",
+            "JFET",
+            &[("Sim.Device", "NJFET")],
+            &["1", "2", "3"],
+        );
+        let pins = [("1", "D"), ("2", "G"), ("3", "S")];
+        let resolved =
+            resolve(&jfet, &part(&pins), &[]).expect("explicit JFET simulates");
+        assert!(resolved.defaulted);
     }
 }
