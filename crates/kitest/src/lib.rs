@@ -30,5 +30,8 @@ pub use kitest_scope::{
     FileError as ScopeFileError, Region, Trace,
 };
 pub use models::{ModelEntry, ModelError, ModelKind, ModelLibrary};
-pub use sim::{Backend, Drive, Ngspice, NgspiceError, Session, SessionError};
+pub use sim::{
+    Backend, Drive, Ltspice, LtspiceError, Ngspice, NgspiceError, Session,
+    SessionError,
+};
 pub use stimulus::{AcSupply, DcSupply, Pulse, Sin, TranSource};

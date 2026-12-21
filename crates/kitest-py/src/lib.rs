@@ -10,9 +10,9 @@ use pyo3_stub_gen::derive::{
 
 use ::kitest::{
     Ac, AcSupply, Backend, Capture, Check, Config, Corner, DcSupply, Design,
-    Frequency, ModelLibrary, Ngspice, OperatingPoint, Outcome, Power, Probe,
-    Pulse, Rail, RailKind, Response, Signal, Sin, Spectra, Sweep, Tolerance,
-    Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
+    Frequency, Ltspice, ModelLibrary, Ngspice, OperatingPoint, Outcome, Power,
+    Probe, Pulse, Rail, RailKind, Response, Signal, Sin, Spectra, Sweep,
+    Tolerance, Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -723,6 +723,70 @@ impl PyNgspice {
     }
 }
 
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Ltspice")]
+struct PyLtspice {
+    inner: Ltspice,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyLtspice {
+    #[new]
+    #[pyo3(signature = (binary = None))]
+    fn new(binary: Option<String>) -> Self {
+        let inner = match binary {
+            Some(bin) => Ltspice::with_binary(bin),
+            None => Ltspice::default(),
+        };
+        Self { inner }
+    }
+
+    fn run_op(
+        &self,
+        netlist: &str,
+        supplies: Vec<PyDcSupply>,
+    ) -> PyResult<PyOperatingPoint> {
+        let supplies: Vec<DcSupply> =
+            supplies.into_iter().map(|s| s.inner).collect();
+        let op = self
+            .inner
+            .run_op(netlist, &supplies)
+            .map_err(raise::<SimulationError>)?;
+        Ok(PyOperatingPoint { inner: op })
+    }
+
+    fn run_ac(
+        &self,
+        netlist: &str,
+        supplies: Vec<PyAcSupply>,
+        params: PyAc,
+    ) -> PyResult<PySpectra> {
+        let supplies: Vec<AcSupply> =
+            supplies.into_iter().map(|s| s.inner).collect();
+        let spectra = self
+            .inner
+            .run_ac(netlist, &supplies, params.inner)
+            .map_err(raise::<SimulationError>)?;
+        Ok(PySpectra { inner: spectra })
+    }
+
+    fn run_tran(
+        &self,
+        netlist: &str,
+        sources: Vec<PyTranSource>,
+        params: PyTran,
+    ) -> PyResult<PyTransient> {
+        let sources: Vec<TranSource> =
+            sources.into_iter().map(|s| s.inner).collect();
+        let transient = self
+            .inner
+            .run_tran(netlist, &sources, params.inner)
+            .map_err(raise::<SimulationError>)?;
+        Ok(PyTransient { inner: transient })
+    }
+}
+
 /// A Python exception in `kitest._kitest` whose stub names its base by module.
 macro_rules! exception {
     ($name:ident, $base:ty, $doc:expr) => {
@@ -1194,6 +1258,7 @@ fn _kitest(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAc>()?;
     m.add_class::<PyTran>()?;
     m.add_class::<PyNgspice>()?;
+    m.add_class::<PyLtspice>()?;
     m.add_class::<PyOperatingPoint>()?;
     m.add_class::<PyTransient>()?;
     m.add_class::<PySpectra>()?;

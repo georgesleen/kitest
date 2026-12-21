@@ -18,6 +18,7 @@ __all__ = [
     "Frequency",
     "KicadError",
     "KitestError",
+    "Ltspice",
     "ModelError",
     "Netlist",
     "NetlistError",
@@ -186,6 +187,13 @@ class KitestError(builtins.Exception):
     Base class of every error kitest raises.
     """
     ...
+
+@typing.final
+class Ltspice:
+    def __new__(cls, binary: typing.Optional[builtins.str] = None) -> Ltspice: ...
+    def run_op(self, netlist: builtins.str, supplies: typing.Sequence[DcSupply]) -> OperatingPoint: ...
+    def run_ac(self, netlist: builtins.str, supplies: typing.Sequence[AcSupply], params: Ac) -> Spectra: ...
+    def run_tran(self, netlist: builtins.str, sources: typing.Sequence[TranSource], params: Tran) -> Transient: ...
 
 class ModelError(KitestError):
     r"""

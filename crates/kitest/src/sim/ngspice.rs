@@ -1,28 +1,13 @@
 //! Running netlists through the `ngspice` binary.
-//!
-//! This module is the only place that knows ngspice's raw file format. It parses
-//! the raw text into a neutral [`RawTable`], then each analysis validates the
-//! table it expects and maps it to a domain result type.
 
-use std::str::FromStr;
-use std::{collections::BTreeMap, path::Path};
-
-use num_complex::Complex64;
+use std::path::Path;
 
 use super::exit_reason;
+use super::raw::{self, RawTable};
 use crate::stimulus::{AcSupply, inject, inject_tran};
 use crate::{
     Ac, Backend, DcSupply, OperatingPoint, Spectra, Tran, TranSource, Transient,
 };
-
-/// Ngspice plotname for each analysis, used to validate a raw file is what we ran.
-const PLOTNAME_OP: &str = "Operating Point";
-const PLOTNAME_TRAN: &str = "Transient Analysis";
-const PLOTNAME_AC: &str = "AC Analysis";
-
-/// The independent-variable column ngspice emits for each swept analysis.
-const AXIS_TIME: &str = "time";
-const AXIS_FREQUENCY: &str = "frequency";
 
 pub struct Ngspice {
     binary: String,
@@ -180,226 +165,26 @@ fn ac_command(params: &Ac) -> String {
     )
 }
 
-/// A parsed raw file, before it is interpreted as a particular analysis domain.
-#[derive(Debug)]
-struct RawTable {
-    plotname: String,
-    n_points: usize,
-    columns: Columns,
-}
-
-#[derive(Debug)]
-enum Columns {
-    Real(BTreeMap<String, Vec<f64>>),
-    Complex(BTreeMap<String, Vec<Complex64>>),
-}
-
-/// Parse an ASCII ngspice raw file into a neutral [`RawTable`].
 fn parse_table(raw: &str) -> Result<RawTable, NgspiceError> {
-    let mut lines = raw.lines();
-    let mut plotname = None;
-    let mut n_vars: Option<usize> = None;
-    let mut n_points: Option<usize> = None;
-    let mut complex = false;
-
-    for line in lines.by_ref() {
-        if line.starts_with("Variables:") {
-            break;
-        }
-        let Some((key, value)) = line.split_once(":") else {
-            continue;
-        };
-        match key.trim() {
-            "Plotname" => plotname = Some(value.trim().to_owned()),
-            "No. Variables" => n_vars = Some(parse_num(value, "count")?),
-            "No. Points" => n_points = Some(parse_num(value, "count")?),
-            "Flags" => complex = value.contains("complex"),
-            _ => {}
-        }
-    }
-
-    let plotname = plotname
-        .ok_or_else(|| NgspiceError::Parse("missing Plotname".into()))?;
-    let n_vars = n_vars
-        .ok_or_else(|| NgspiceError::Parse("missing No. Variables".into()))?;
-    let n_points = n_points
-        .ok_or_else(|| NgspiceError::Parse("missing No. Points".into()))?;
-
-    let mut names = Vec::with_capacity(n_vars);
-    for line in lines.by_ref().take(n_vars) {
-        let name = line.split_whitespace().nth(1).ok_or_else(|| {
-            NgspiceError::Parse(format!("malformed variable line: {line:?}"))
-        })?;
-        names.push(name.to_owned());
-    }
-
-    lines
-        .find(|line| line.starts_with("Values:"))
-        .ok_or_else(|| NgspiceError::Parse("missing Values section".into()))?;
-
-    let count = n_vars * n_points;
-    let columns = if complex {
-        let values = collect_values(lines, count, parse_complex)?;
-        Columns::Complex(reshape(names, &values, n_vars, n_points))
-    } else {
-        let values = collect_values(lines, count, |s| parse_num(s, "value"))?;
-        Columns::Real(reshape(names, &values, n_vars, n_points))
-    };
-
-    Ok(RawTable {
-        plotname,
-        n_points,
-        columns,
-    })
+    raw::parse_table(raw).map_err(NgspiceError::Parse)
 }
 
-/// Interpret a raw file as an operating point: one real value per node.
 fn operating_point(table: RawTable) -> Result<OperatingPoint, NgspiceError> {
-    expect_plotname(&table, PLOTNAME_OP)?;
-    let columns = real_columns(table.columns, "operating point")?;
-    if table.n_points != 1 {
-        return Err(NgspiceError::Parse(format!(
-            "operating point has {} points, expected 1",
-            table.n_points
-        )));
-    }
-    let voltages = columns
-        .into_iter()
-        .filter_map(|(var, series)| {
-            Some((node_name(&var)?.to_owned(), series[0]))
-        })
-        .collect();
-    Ok(OperatingPoint::new(voltages))
+    raw::operating_point(table).map_err(NgspiceError::Parse)
 }
 
-/// Interpret a raw file as a transient run: a `time` axis plus node series.
 fn transient(table: RawTable) -> Result<Transient, NgspiceError> {
-    expect_plotname(&table, PLOTNAME_TRAN)?;
-    let mut columns = real_columns(table.columns, "transient")?;
-    let time = columns.remove(AXIS_TIME).ok_or_else(|| {
-        NgspiceError::Parse("transient result missing time axis".into())
-    })?;
-    Ok(Transient::new(time, node_signals(columns)))
+    raw::transient(table).map_err(NgspiceError::Parse)
 }
 
-/// Interpret a raw file as an AC sweep: a `frequency` axis plus complex node series.
 fn spectra(table: RawTable) -> Result<Spectra, NgspiceError> {
-    expect_plotname(&table, PLOTNAME_AC)?;
-    let Columns::Complex(mut columns) = table.columns else {
-        return Err(NgspiceError::Parse(
-            "AC result is not complex-valued".into(),
-        ));
-    };
-    let frequency = columns
-        .remove(AXIS_FREQUENCY)
-        .ok_or_else(|| {
-            NgspiceError::Parse("AC result missing frequency axis".into())
-        })?
-        .into_iter()
-        .map(|c| c.re)
-        .collect();
-    Ok(Spectra::new(frequency, node_signals(columns)))
-}
-
-/// Error unless the raw file's plotname is the one this analysis produces.
-fn expect_plotname(
-    table: &RawTable,
-    expected: &str,
-) -> Result<(), NgspiceError> {
-    if table.plotname == expected {
-        Ok(())
-    } else {
-        Err(NgspiceError::Parse(format!(
-            "expected plotname {expected:?}, got {:?}",
-            table.plotname
-        )))
-    }
-}
-
-fn real_columns(
-    columns: Columns,
-    what: &str,
-) -> Result<BTreeMap<String, Vec<f64>>, NgspiceError> {
-    match columns {
-        Columns::Real(m) => Ok(m),
-        Columns::Complex(_) => Err(NgspiceError::Parse(format!(
-            "{what} result is not real-valued"
-        ))),
-    }
-}
-
-/// Re-key voltage columns (`v(node)`) by bare node name, dropping non-voltage vars.
-fn node_signals<T>(
-    columns: BTreeMap<String, Vec<T>>,
-) -> BTreeMap<String, Vec<T>> {
-    columns
-        .into_iter()
-        .filter_map(|(var, series)| Some((node_name(&var)?.to_owned(), series)))
-        .collect()
-}
-
-/// The node inside a voltage variable: `v(out)` -> `out`; `None` for other vars.
-fn node_name(var: &str) -> Option<&str> {
-    var.strip_prefix("v(")?.strip_suffix(')')
-}
-
-/// Parse `s` into a number, tagging a failure with `what` for the error message.
-fn parse_num<T: FromStr>(s: &str, what: &str) -> Result<T, NgspiceError> {
-    s.trim()
-        .parse()
-        .map_err(|_| NgspiceError::Parse(format!("bad {what}: {s:?}")))
-}
-
-/// Parse one complex value written as `re,im`.
-fn parse_complex(s: &str) -> Result<Complex64, NgspiceError> {
-    let (re, im) = s
-        .split_once(',')
-        .ok_or_else(|| NgspiceError::Parse(format!("bad complex: {s:?}")))?;
-    Ok(Complex64::new(
-        parse_num(re, "value")?,
-        parse_num(im, "value")?,
-    ))
-}
-
-/// Read one trailing token per line from the `Values:` body into a flat list.
-fn collect_values<T>(
-    lines: std::str::Lines,
-    expected: usize,
-    parse: impl Fn(&str) -> Result<T, NgspiceError>,
-) -> Result<Vec<T>, NgspiceError> {
-    let mut values: Vec<T> = vec![];
-    for line in lines {
-        let Some(token) = line.split_whitespace().last() else {
-            continue;
-        };
-        values.push(parse(token)?);
-    }
-    if values.len() != expected {
-        return Err(NgspiceError::Parse(format!(
-            "expected {expected} values, found {}",
-            values.len()
-        )));
-    }
-    Ok(values)
-}
-
-/// Split a row-major value list into per-name columns.
-fn reshape<T: Copy>(
-    names: Vec<String>,
-    values: &[T],
-    n_vars: usize,
-    n_points: usize,
-) -> BTreeMap<String, Vec<T>> {
-    let mut signals = BTreeMap::new();
-    for (v, name) in names.into_iter().enumerate() {
-        let signal = (0..n_points).map(|p| values[p * n_vars + v]).collect();
-        signals.insert(name, signal);
-    }
-    signals
+    raw::spectra(table).map_err(NgspiceError::Parse)
 }
 
 #[cfg(test)]
 mod tests {
+    use num_complex::Complex64;
+
     use super::*;
     use crate::{Sweep, Tolerance};
 

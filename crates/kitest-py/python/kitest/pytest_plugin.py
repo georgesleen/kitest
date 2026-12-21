@@ -39,6 +39,12 @@ def ng() -> kitest.Ngspice:
     return kitest.Ngspice()
 
 
+@pytest.fixture(scope="session")
+def ltspice() -> kitest.Ltspice:
+    """Shared LTspice simulator backend (for vendor/encrypted models)."""
+    return kitest.Ltspice()
+
+
 @pytest.fixture
 def save_capture(
     request: pytest.FixtureRequest,

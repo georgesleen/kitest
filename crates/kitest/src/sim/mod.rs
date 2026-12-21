@@ -1,8 +1,11 @@
 //! The simulation backend seam.
 
+mod ltspice;
 mod ngspice;
+mod raw;
 mod session;
 
+pub use ltspice::{Ltspice, LtspiceError};
 pub use ngspice::{Ngspice, NgspiceError};
 pub use session::{Drive, Session, SessionError};
 
