@@ -12,6 +12,7 @@ mod voltage;
 pub use check::Check;
 pub(crate) use check::si;
 pub use frequency::Frequency;
+pub use kitest_measure::{ComplexHz, PoleZero};
 pub use response::Response;
 pub use signal::Signal;
 pub use tolerance::Tolerance;

@@ -23,6 +23,9 @@ pub fn format(
     magnitude: f64,
     unit: &str,
 ) -> String {
+    if !value.is_finite() {
+        return format!("{}{unit}", non_finite(value));
+    }
     let (prefix, power) = prefix(magnitude);
     let scale = 10f64.powi(power);
     let number = fixed(value / scale, resolution / scale);
@@ -32,7 +35,22 @@ pub fn format(
 /// `value` without a prefix, to the decimals that resolve `resolution`,
 /// followed by `suffix`.
 pub fn plain(value: f64, resolution: f64, suffix: &str) -> String {
+    if !value.is_finite() {
+        return format!("{}{suffix}", non_finite(value));
+    }
     format!("{}{suffix}", fixed(value, resolution))
+}
+
+fn non_finite(value: f64) -> &'static str {
+    if value.is_infinite() {
+        if value.is_sign_negative() {
+            "-∞"
+        } else {
+            "∞"
+        }
+    } else {
+        "—"
+    }
 }
 
 /// `value` to the decimals that resolve `resolution`, with no negative zero.

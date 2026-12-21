@@ -785,6 +785,9 @@ mod tests {
                     Region::Swing { .. } => "swing",
                     Region::Distortion { .. } => "distortion",
                     Region::Band { .. } => "band",
+                    Region::Ceiling { .. } => "ceiling",
+                    Region::Floor { .. } => "floor",
+                    Region::Stability { .. } => "stability",
                 };
                 (expectation.passed, kind)
             })

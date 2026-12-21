@@ -129,10 +129,11 @@ pub enum Command {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ViewName {
-    /// The capture's own view: a waveform or a Bode plot.
+    /// The capture's own view: a waveform, a Bode plot, or a pole-zero map.
     Primary,
     Spectrum,
     GroupDelay,
+    PoleZero,
 }
 
 /// The direction of a trigger's crossing.

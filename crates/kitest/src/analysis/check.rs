@@ -117,6 +117,215 @@ impl Check {
             .map_or(check.clone(), |region| check.with_region(region))
     }
 
+    /// Whether `signal`, in volts, stays at or below `limit` over `[start, end]`
+    /// (defaulting to the full span), attaching a keep-out ceiling fail box.
+    pub fn stays_below(
+        signal: &Signal,
+        limit: f64,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Self {
+        let Some((lo, hi)) = signal.window(start, end) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let Some((_, peak)) = signal.extrema(Some(lo), Some(hi)) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let passed = peak <= limit;
+        let message = if passed {
+            format!(
+                "peak is {}, staying at or below {} ({} margin)",
+                si(peak, "V"),
+                si(limit, "V"),
+                si(limit - peak, "V"),
+            )
+        } else {
+            format!(
+                "peak is {}, exceeding {} by {}",
+                si(peak, "V"),
+                si(limit, "V"),
+                si(peak - limit, "V"),
+            )
+        };
+        Self::new(passed, message).with_region(Region::Ceiling {
+            start: lo,
+            end: hi,
+            limit,
+        })
+    }
+
+    /// Whether `signal`, in volts, stays at or above `limit` over `[start, end]`
+    /// (defaulting to the full span), attaching a keep-out floor fail box.
+    pub fn stays_above(
+        signal: &Signal,
+        limit: f64,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Self {
+        let Some((lo, hi)) = signal.window(start, end) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let Some((trough, _)) = signal.extrema(Some(lo), Some(hi)) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let passed = trough >= limit;
+        let message = if passed {
+            format!(
+                "trough is {}, staying at or above {} ({} margin)",
+                si(trough, "V"),
+                si(limit, "V"),
+                si(trough - limit, "V"),
+            )
+        } else {
+            format!(
+                "trough is {}, dipping below {} by {}",
+                si(trough, "V"),
+                si(limit, "V"),
+                si(limit - trough, "V"),
+            )
+        };
+        Self::new(passed, message).with_region(Region::Floor {
+            start: lo,
+            end: hi,
+            limit,
+        })
+    }
+
+    /// Whether `signal` overshoots `target` by at most `tolerance` over
+    /// `[start, end]`, attaching a keep-out ceiling fail box at `target + band`.
+    pub fn overshoot_within(
+        signal: &Signal,
+        target: f64,
+        tolerance: Tolerance,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Self {
+        let band = tolerance.band(target);
+        let limit = target + band;
+        let Some((lo, hi)) = signal.window(start, end) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let Some((_, peak)) = signal.extrema(Some(lo), Some(hi)) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let over = (peak - target).max(0.0);
+        let passed = peak <= limit;
+        let relation = if passed { "within" } else { "exceeding" };
+        let message = format!(
+            "overshoot is {} (peak {}), {relation} {} above {}",
+            si(over, "V"),
+            si(peak, "V"),
+            si(band, "V"),
+            si(target, "V"),
+        );
+        Self::new(passed, message).with_region(Region::Ceiling {
+            start: lo,
+            end: hi,
+            limit,
+        })
+    }
+
+    /// Whether `signal` undershoots (droops below) `target` by at most
+    /// `tolerance` over `[start, end]`, attaching a keep-out floor fail box at
+    /// `target - band`.
+    pub fn undershoot_within(
+        signal: &Signal,
+        target: f64,
+        tolerance: Tolerance,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Self {
+        let band = tolerance.band(target);
+        let limit = target - band;
+        let Some((lo, hi)) = signal.window(start, end) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let Some((trough, _)) = signal.extrema(Some(lo), Some(hi)) else {
+            return Self::new(
+                false,
+                "the signal has no samples in the checked window".into(),
+            );
+        };
+        let droop = (target - trough).max(0.0);
+        let passed = trough >= limit;
+        let relation = if passed { "within" } else { "exceeding" };
+        let message = format!(
+            "undershoot is {} (trough {}), {relation} {} below {}",
+            si(droop, "V"),
+            si(trough, "V"),
+            si(band, "V"),
+            si(target, "V"),
+        );
+        Self::new(passed, message).with_region(Region::Floor {
+            start: lo,
+            end: hi,
+            limit,
+        })
+    }
+
+    /// Whether every closed-loop pole in `pz` lies in the stable left-half
+    /// plane (`re < 0`), optionally with damping ratio at least `min_damping`.
+    pub fn stable(
+        pz: &kitest_measure::PoleZero,
+        min_damping: Option<f64>,
+    ) -> Self {
+        if pz.closed_loop_poles.is_empty() {
+            return Self::new(false, "no closed-loop poles were found".into())
+                .with_region(Region::Stability { min_damping });
+        }
+        let max_re = pz
+            .closed_loop_poles
+            .iter()
+            .map(|p| p.re)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let actual_zeta = pz.min_damping().unwrap_or(0.0);
+        let lhp_ok = max_re < 0.0;
+        let damp_ok = min_damping.is_none_or(|req| actual_zeta >= req);
+        let passed = lhp_ok && damp_ok;
+        let message = if !lhp_ok {
+            format!(
+                "unstable closed-loop pole at σ/2π = {} (RHP)",
+                si(max_re, "Hz"),
+            )
+        } else if let Some(req) = min_damping {
+            format!(
+                "all {} closed-loop pole(s) in LHP (max σ/2π = {}), min ζ = {actual_zeta:.3} ({} {req:.3})",
+                pz.closed_loop_poles.len(),
+                si(max_re, "Hz"),
+                if damp_ok { ">=" } else { "<" },
+            )
+        } else {
+            format!(
+                "all {} closed-loop pole(s) in LHP (max σ/2π = {}, min ζ = {actual_zeta:.3})",
+                pz.closed_loop_poles.len(),
+                si(max_re, "Hz"),
+            )
+        };
+        Self::new(passed, message)
+            .with_region(Region::Stability { min_damping })
+    }
+
     /// Whether the assertion passed.
     pub fn passed(&self) -> bool {
         self.passed
@@ -247,5 +456,94 @@ mod tests {
         assert!(expectations[0].passed && !expectations[1].passed);
         assert_eq!(expectations[1].message, "too distorted");
         assert_eq!(expectations[1].region, distortion);
+    }
+
+    #[test]
+    fn stays_below_and_above_attach_ceiling_and_floor_fail_boxes() {
+        let time = [0.0, 1.0, 2.0, 3.0];
+        let values = [5.0, 5.15, 4.90, 5.0];
+        let sig = Signal::new(&time, &values);
+
+        let pass_hi = Check::stays_below(&sig, 5.2, None, None);
+        assert!(pass_hi.passed());
+        assert_eq!(
+            pass_hi.expectations("/5v")[0].region,
+            Region::Ceiling {
+                start: 0.0,
+                end: 3.0,
+                limit: 5.2,
+            }
+        );
+
+        let fail_hi = Check::stays_below(&sig, 5.1, None, None);
+        assert!(!fail_hi.passed());
+        assert!(fail_hi.message().contains("exceeding"));
+
+        let pass_lo = Check::stays_above(&sig, 4.8, None, None);
+        assert!(pass_lo.passed());
+        assert_eq!(
+            pass_lo.expectations("/5v")[0].region,
+            Region::Floor {
+                start: 0.0,
+                end: 3.0,
+                limit: 4.8,
+            }
+        );
+
+        let fail_lo = Check::stays_above(&sig, 4.95, Some(1.0), Some(3.0));
+        assert!(!fail_lo.passed());
+        assert_eq!(
+            fail_lo.expectations("/5v")[0].region,
+            Region::Floor {
+                start: 1.0,
+                end: 3.0,
+                limit: 4.95,
+            }
+        );
+    }
+
+    #[test]
+    fn overshoot_and_undershoot_within_check_peaks_and_troughs() {
+        let time = [0.0, 1.0, 2.0, 3.0];
+        let values = [5.0, 5.12, 4.85, 5.0];
+        let sig = Signal::new(&time, &values);
+
+        let over_ok =
+            Check::overshoot_within(&sig, 5.0, Tolerance::abs(0.2), None, None);
+        assert!(over_ok.passed());
+        assert_eq!(
+            over_ok.expectations("/5v")[0].region,
+            Region::Ceiling {
+                start: 0.0,
+                end: 3.0,
+                limit: 5.2,
+            }
+        );
+
+        let over_bad = Check::overshoot_within(
+            &sig,
+            5.0,
+            Tolerance::percent(2.0),
+            None,
+            None,
+        );
+        assert!(!over_bad.passed());
+
+        let under_ok = Check::undershoot_within(
+            &sig,
+            5.0,
+            Tolerance::abs(0.2),
+            None,
+            None,
+        );
+        assert!(under_ok.passed());
+        let under_bad = Check::undershoot_within(
+            &sig,
+            5.0,
+            Tolerance::abs(0.1),
+            None,
+            None,
+        );
+        assert!(!under_bad.passed());
     }
 }

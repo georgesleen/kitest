@@ -19,10 +19,10 @@ use control::{Command, Format, ViewName};
 use model::Model;
 use save::{Choice, Dialog};
 
-const USAGE: &str = "usage: kitest-scope FILE\n\
+const USAGE: &str = "usage: kitest-scope FILE [FILE ...]\n\
                      \x20      kitest-scope ctl METHOD [PARAMS]\n\
                      \x20      kitest-scope query FILE METHOD [PARAMS]\n\
-                     FILE opens in the one live window, which a later launch reuses.\n\
+                     FILE(s) open as tabs in the one live window, which a later launch reuses.\n\
                      ctl sends one JSON-RPC command to that window and prints its result.\n\
                      query applies one command to FILE without a window.\n\
                      PARAMS is a JSON object, such as '{\"trace\":\"/OUT\",\"measurements\":[\"rms\"]}'.\n\
@@ -43,7 +43,10 @@ fn main() -> ExitCode {
         ["query", file, method, params @ ..] if params.len() <= 1 => {
             query(&PathBuf::from(file), method, params.first().copied())
         }
-        _ if args.len() == 1 => window(PathBuf::from(&args[0])),
+        _ if !args.is_empty() => {
+            let paths: Vec<PathBuf> = args.iter().map(PathBuf::from).collect();
+            window(paths)
+        }
         _ => {
             eprintln!("{USAGE}{}", control::METHODS.join(", "));
             ExitCode::from(2)
@@ -133,9 +136,9 @@ fn print_json(json: &Json) -> ExitCode {
     }
 }
 
-/// Opens `path` in the live window, starting it when none runs.
-fn window(path: PathBuf) -> ExitCode {
-    let (requests, context, socket) = match live::connect_or_listen(&path) {
+/// Opens `paths` as tabs in the live window, starting it when none runs.
+fn window(paths: Vec<PathBuf>) -> ExitCode {
+    let (requests, context, socket) = match live::connect_or_listen(&paths) {
         Ok(live::Instance::Forwarded) => return ExitCode::SUCCESS,
         Ok(live::Instance::Owner {
             requests,
@@ -143,20 +146,24 @@ fn window(path: PathBuf) -> ExitCode {
             socket,
         }) => (requests, context, socket),
         Err(error) => {
-            eprintln!("error: {}: {error}", path.display());
+            eprintln!("error: {}: {error}", paths[0].display());
             return ExitCode::from(1);
         }
     };
-    let model = match Model::load(&path) {
-        Ok(model) => model,
-        Err(error) => {
-            eprintln!("error: {}: {error}", path.display());
-            return ExitCode::from(2);
+    let mut tabs = Vec::with_capacity(paths.len());
+    for path in &paths {
+        match Model::load(path) {
+            Ok(model) => tabs.push(model),
+            Err(error) => {
+                eprintln!("error: {}: {error}", path.display());
+                return ExitCode::from(2);
+            }
         }
-    };
+    }
     let app = Scope {
         title: String::new(),
-        model,
+        tabs,
+        active_tab: 0,
         dialog: None,
         screenshot: None,
         message: None,
@@ -189,10 +196,11 @@ struct Screenshot {
     waiting: Option<(Json, Sender<String>)>,
 }
 
-/// The window: the model it shows, and the state of saves and requests.
+/// The window: its open capture tabs, and the state of saves and requests.
 struct Scope {
     title: String,
-    model: Model,
+    tabs: Vec<Model>,
+    active_tab: usize,
     dialog: Option<Dialog>,
     screenshot: Option<Screenshot>,
     message: Option<String>,
@@ -201,6 +209,48 @@ struct Scope {
 }
 
 impl Scope {
+    fn model(&self) -> &Model {
+        &self.tabs[self.active_tab]
+    }
+
+    fn model_mut(&mut self) -> &mut Model {
+        &mut self.tabs[self.active_tab]
+    }
+
+    /// Opens `path` into a matching existing tab (same path or same capture
+    /// family) or appends a new tab and activates it, reading `path` once.
+    fn open_in_tabs(
+        &mut self,
+        path: &std::path::Path,
+    ) -> Result<Json, control::Error> {
+        let capture = kitest_scope::Capture::load(path).map_err(|error| {
+            control::Error::failed(format!("{}: {error}", path.display()))
+        })?;
+        let abs =
+            std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Some(idx) = self.tabs.iter().position(|tab| {
+            std::path::absolute(tab.path())
+                .map(|p| p == abs)
+                .unwrap_or_else(|_| tab.path() == path)
+        }) {
+            self.active_tab = idx;
+            self.tabs[idx].open_capture(path, capture);
+            return Ok(self.tabs[idx].state());
+        }
+        if let Some(idx) =
+            self.tabs.iter().position(|tab| tab.same_family(&capture))
+        {
+            self.active_tab = idx;
+            self.tabs[idx].open_capture(path, capture);
+            return Ok(self.tabs[idx].state());
+        }
+        let model = Model::from_capture(path, capture);
+        let state = model.state();
+        self.tabs.push(model);
+        self.active_tab = self.tabs.len() - 1;
+        Ok(state)
+    }
+
     /// Carries out a command from a menu, reporting a refusal in the status bar.
     fn run(&mut self, ctx: &egui::Context, command: Command) {
         if let Err(error) = self.execute(ctx, command, None) {
@@ -233,8 +283,15 @@ impl Scope {
                 ));
                 Ok(())
             }
+            Command::Open { path } => {
+                let result = self.open_in_tabs(&path)?;
+                if let Some((id, reply)) = waiting {
+                    let _ = reply.send(control::reply(id, Ok(result)));
+                }
+                Ok(())
+            }
             command => {
-                let result = self.model.apply(command)?;
+                let result = self.model_mut().apply(command)?;
                 if let Some((id, reply)) = waiting {
                     let _ = reply.send(control::reply(id, Ok(result)));
                 }
@@ -296,13 +353,17 @@ impl eframe::App for Scope {
         let ctx = ui.ctx().clone();
         self.receive_requests(&ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        if self.model.changed_on_disk() {
-            let path = self.model.path().to_path_buf();
-            self.run(&ctx, Command::Open { path });
+        for tab in &mut self.tabs {
+            if tab.changed_on_disk() {
+                let path = tab.path().to_path_buf();
+                if let Err(error) = tab.apply(Command::Open { path }) {
+                    self.message = Some(error.message);
+                }
+            }
         }
         self.receive_screenshot(&ctx);
-        if self.title != self.model.file() {
-            self.title = self.model.file();
+        if self.title != self.model().file() {
+            self.title = self.model().file();
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
                 "kitest scope: {}",
                 self.title
@@ -311,7 +372,29 @@ impl eframe::App for Scope {
         if ctx.input_mut(|input| {
             input.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
         }) {
-            self.dialog = Some(Dialog::new(self.model.path(), Format::Png));
+            self.dialog = Some(Dialog::new(self.model().path(), Format::Png));
+        }
+        if self.tabs.len() > 1 {
+            if ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::COMMAND, egui::Key::W)
+            }) {
+                self.tabs.remove(self.active_tab);
+                if self.active_tab >= self.tabs.len() {
+                    self.active_tab = self.tabs.len() - 1;
+                }
+            } else if ctx.input_mut(|input| {
+                input.consume_key(
+                    egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+                    egui::Key::Tab,
+                )
+            }) {
+                self.active_tab =
+                    (self.active_tab + self.tabs.len() - 1) % self.tabs.len();
+            } else if ctx.input_mut(|input| {
+                input.consume_key(egui::Modifiers::CTRL, egui::Key::Tab)
+            }) {
+                self.active_tab = (self.active_tab + 1) % self.tabs.len();
+            }
         }
         let mut commands = Vec::new();
         egui::Panel::top("menu").show(ui, |ui| {
@@ -322,19 +405,20 @@ impl eframe::App for Scope {
                     {
                         if ui.button(label).clicked() {
                             self.dialog =
-                                Some(Dialog::new(self.model.path(), format));
+                                Some(Dialog::new(self.model().path(), format));
                             ui.close();
                         }
                     }
                 });
                 ui.menu_button("View", |ui| {
-                    let views = self.model.views();
+                    let views = self.model().views();
                     for (name, label) in [
                         (ViewName::Primary, "Primary"),
                         (ViewName::Spectrum, "Spectrum"),
                         (ViewName::GroupDelay, "Group delay"),
+                        (ViewName::PoleZero, "Pole-Zero (s-plane)"),
                     ] {
-                        let selected = self.model.view_name() == name;
+                        let selected = self.model().view_name() == name;
                         if ui
                             .add_enabled(
                                 views.contains(&name),
@@ -347,91 +431,217 @@ impl eframe::App for Scope {
                         }
                     }
                 });
-                let primary = self.model.primary();
-                if primary.can_reference() {
-                    ui.menu_button("Reference", |ui| {
-                        let current = primary.reference_trace();
-                        if ui
-                            .selectable_label(
-                                current.is_none(),
-                                "Absolute response",
-                            )
-                            .clicked()
-                        {
-                            commands.push(Command::Reference { trace: None });
-                            ui.close();
-                        }
-                        for (index, name) in
-                            self.model.names().iter().enumerate()
-                        {
+                if let Some(primary) = self.model().primary_curves() {
+                    if primary.can_reference() {
+                        ui.menu_button("Reference", |ui| {
+                            let current = primary.reference_trace();
                             if ui
-                                .selectable_label(current == Some(index), name)
+                                .selectable_label(
+                                    current.is_none(),
+                                    "Absolute response",
+                                )
                                 .clicked()
                             {
-                                commands.push(Command::Reference {
-                                    trace: Some(name.clone()),
+                                commands
+                                    .push(Command::Reference { trace: None });
+                                ui.close();
+                            }
+                            let mut internal = Vec::new();
+                            for (index, name) in
+                                self.model().names().iter().enumerate()
+                            {
+                                if plot::is_internal_trace(name) {
+                                    internal.push((index, name));
+                                    continue;
+                                }
+                                if ui
+                                    .selectable_label(
+                                        current == Some(index),
+                                        name,
+                                    )
+                                    .clicked()
+                                {
+                                    commands.push(Command::Reference {
+                                        trace: Some(name.clone()),
+                                    });
+                                    ui.close();
+                                }
+                            }
+                            if !internal.is_empty() {
+                                ui.menu_button(
+                                    format!("Internal ({})", internal.len()),
+                                    |ui| {
+                                        for (index, name) in internal {
+                                            if ui
+                                                .selectable_label(
+                                                    current == Some(index),
+                                                    name,
+                                                )
+                                                .clicked()
+                                            {
+                                                commands.push(
+                                                    Command::Reference {
+                                                        trace: Some(
+                                                            name.clone(),
+                                                        ),
+                                                    },
+                                                );
+                                                ui.close();
+                                            }
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                    }
+                    if primary.can_trigger() {
+                        ui.menu_button("Trigger", |ui| {
+                            if ui.button("Clear").clicked() {
+                                commands.push(Command::Trigger {
+                                    trace: None,
+                                    edge: control::Edge::Rising,
+                                    level: None,
                                 });
                                 ui.close();
                             }
-                        }
-                    });
-                }
-                if primary.can_trigger() {
-                    ui.menu_button("Trigger", |ui| {
-                        if ui.button("Clear").clicked() {
-                            commands.push(Command::Trigger {
-                                trace: None,
-                                edge: control::Edge::Rising,
-                                level: None,
-                            });
-                            ui.close();
-                        }
-                        let ready = primary.can_set_trigger();
-                        if !ready {
-                            ui.weak(
-                                "Place cursor A at the trigger level first",
-                            );
-                        }
-                        for name in self.model.names() {
-                            ui.menu_button(name, |ui| {
-                                for (edge, label) in [
-                                    (control::Edge::Rising, "Rising edge"),
-                                    (control::Edge::Falling, "Falling edge"),
-                                ] {
-                                    if ui
-                                        .add_enabled(
-                                            ready,
-                                            egui::Button::new(label),
-                                        )
-                                        .clicked()
-                                    {
-                                        commands.push(Command::Trigger {
-                                            trace: Some(name.clone()),
-                                            edge,
-                                            level: None,
-                                        });
-                                        ui.close();
-                                    }
+                            let ready = primary.can_set_trigger();
+                            if !ready {
+                                ui.weak(
+                                    "Place cursor A at the trigger level first",
+                                );
+                            }
+                            let mut internal = Vec::new();
+                            for name in self.model().names() {
+                                if plot::is_internal_trace(name) {
+                                    internal.push(name);
+                                    continue;
                                 }
-                            });
-                        }
-                    });
+                                ui.menu_button(name, |ui| {
+                                    for (edge, label) in [
+                                        (control::Edge::Rising, "Rising edge"),
+                                        (
+                                            control::Edge::Falling,
+                                            "Falling edge",
+                                        ),
+                                    ] {
+                                        if ui
+                                            .add_enabled(
+                                                ready,
+                                                egui::Button::new(label),
+                                            )
+                                            .clicked()
+                                        {
+                                            commands.push(Command::Trigger {
+                                                trace: Some(name.clone()),
+                                                edge,
+                                                level: None,
+                                            });
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            }
+                            if !internal.is_empty() {
+                                ui.menu_button(
+                                    format!("Internal ({})", internal.len()),
+                                    |ui| {
+                                        for name in internal {
+                                            ui.menu_button(name, |ui| {
+                                                for (edge, label) in [
+                                                    (
+                                                        control::Edge::Rising,
+                                                        "Rising edge",
+                                                    ),
+                                                    (
+                                                        control::Edge::Falling,
+                                                        "Falling edge",
+                                                    ),
+                                                ] {
+                                                    if ui
+                                                        .add_enabled(
+                                                            ready,
+                                                            egui::Button::new(
+                                                                label,
+                                                            ),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        commands.push(
+                                                            Command::Trigger {
+                                                                trace: Some(
+                                                                    name.clone(
+                                                                    ),
+                                                                ),
+                                                                edge,
+                                                                level: None,
+                                                            },
+                                                        );
+                                                        ui.close();
+                                                    }
+                                                }
+                                            });
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                    }
                 }
             });
         });
+        if self.tabs.len() > 1 {
+            let mut close_idx = None;
+            egui::Panel::top("tabs").show(ui, |ui| {
+                egui::ScrollArea::horizontal().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (idx, tab) in self.tabs.iter().enumerate() {
+                            let selected = idx == self.active_tab;
+                            let resp =
+                                ui.selectable_label(selected, tab.tab_title());
+                            if resp.clicked() {
+                                self.active_tab = idx;
+                            }
+                            if resp.middle_clicked() {
+                                close_idx = Some(idx);
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new("×").frame(false).small(),
+                                )
+                                .on_hover_text("Close tab (Ctrl+W)")
+                                .clicked()
+                            {
+                                close_idx = Some(idx);
+                            }
+                            ui.separator();
+                        }
+                    });
+                });
+            });
+            if let Some(idx) = close_idx
+                && self.tabs.len() > 1
+            {
+                self.tabs.remove(idx);
+                if self.active_tab >= self.tabs.len() {
+                    self.active_tab = self.tabs.len() - 1;
+                } else if idx < self.active_tab {
+                    self.active_tab -= 1;
+                }
+            }
+        }
         egui::Panel::left("traces").show(ui, |ui| {
             ui.heading("Traces");
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let mut internal = Vec::new();
                 for (index, (name, &shown)) in self
-                    .model
+                    .model()
                     .names()
                     .iter()
-                    .zip(self.model.shown())
+                    .zip(self.model().shown())
                     .enumerate()
                 {
-                    if is_internal_trace(name) {
-                        internal.push((index, name, shown));
+                    if plot::is_internal_trace(name) {
+                        internal.push((index, name.clone(), shown));
                         continue;
                     }
                     let mut checked = shown;
@@ -461,13 +671,13 @@ impl eframe::App for Scope {
                             if ui
                                 .checkbox(
                                     &mut checked,
-                                    egui::RichText::new(name)
+                                    egui::RichText::new(&name)
                                         .color(plot::color(index)),
                                 )
                                 .changed()
                             {
                                 commands.push(Command::Show {
-                                    trace: name.clone(),
+                                    trace: name,
                                     shown: checked,
                                 });
                             }
@@ -482,10 +692,14 @@ impl eframe::App for Scope {
         egui::Panel::bottom("status").show(ui, |ui| {
             let mut status = format!(
                 "{}: {}",
-                self.model.file(),
-                self.model.active().status()
+                self.model().file(),
+                self.model().active().status()
             );
-            if let Some(trigger) = self.model.primary().trigger_line() {
+            if let Some(trigger) = self
+                .model()
+                .primary_curves()
+                .and_then(plot::View::trigger_line)
+            {
                 status = format!("{status}; {trigger}");
             }
             if let Some(message) = &self.message {
@@ -495,7 +709,7 @@ impl eframe::App for Scope {
         });
         let commands = egui::CentralPanel::default()
             .show(ui, |ui| {
-                let (view, shown) = self.model.active_mut();
+                let (view, shown) = self.model_mut().active_mut();
                 view.show(ui, shown)
             })
             .inner;
@@ -513,14 +727,83 @@ impl eframe::App for Scope {
     }
 }
 
-/// Whether `name` is an auto-generated KiCad net or a SPICE subcircuit
-/// internal node rather than a named schematic net.
-fn is_internal_trace(name: &str) -> bool {
-    if name.starts_with('/') {
-        return false;
+#[cfg(test)]
+mod tests {
+    use kitest_scope::{Capture, Data, Trace};
+
+    use super::*;
+
+    fn save_tran(
+        dir: &std::path::Path,
+        file: &str,
+        name: &str,
+        corner: Option<&str>,
+    ) -> PathBuf {
+        let mut cap = Capture::new(
+            name,
+            Data::Transient {
+                time: vec![0.0, 1.0],
+                traces: vec![Trace {
+                    name: "/out".into(),
+                    values: vec![0.0, 1.0],
+                }],
+            },
+        );
+        cap.corner = corner.map(String::from);
+        let path = dir.join(file);
+        cap.save(&path).unwrap();
+        path
     }
-    name.starts_with("net-_")
-        || name.starts_with("unconnected-")
-        || name.contains('.')
-        || name.contains('#')
+
+    #[test]
+    fn opening_distinct_captures_adds_tabs_and_reopening_focuses_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock_dir = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(
+            sock_dir.path(),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+
+        let p1 = save_tran(dir.path(), "a.json", "cap_a", None);
+        let p2 = save_tran(dir.path(), "b.json", "cap_b", None);
+        let p1_c2 =
+            save_tran(dir.path(), "a_c2.json", "cap_a", Some("VIN=20V"));
+
+        let (_tx, rx) = std::sync::mpsc::channel();
+        // Acquire a temporary socket just to construct Scope cleanly.
+        let sock = sock_dir.path().join("test.sock");
+        let live::Instance::Owner { socket, .. } =
+            live::connect_or_listen_for_test(&sock).unwrap()
+        else {
+            panic!("expected owner");
+        };
+
+        let mut scope = Scope {
+            title: String::new(),
+            tabs: vec![Model::load(&p1).unwrap()],
+            active_tab: 0,
+            dialog: None,
+            screenshot: None,
+            message: None,
+            requests: rx,
+            _socket: socket,
+        };
+
+        // Opening a distinct capture creates a second tab and switches to it.
+        scope.open_in_tabs(&p2).unwrap();
+        assert_eq!(scope.tabs.len(), 2);
+        assert_eq!(scope.active_tab, 1);
+
+        // Re-opening the first file switches back without duplicating tabs.
+        scope.open_in_tabs(&p1).unwrap();
+        assert_eq!(scope.tabs.len(), 2);
+        assert_eq!(scope.active_tab, 0);
+
+        // Opening another corner of cap_a overlays onto cap_a's tab.
+        scope.open_in_tabs(&p1_c2).unwrap();
+        assert_eq!(scope.tabs.len(), 2);
+        assert_eq!(scope.active_tab, 0);
+    }
 }

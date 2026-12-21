@@ -10,8 +10,8 @@ mod sim;
 mod stimulus;
 
 pub use analysis::{
-    Check, Frequency, OperatingPoint, Response, Signal, Spectra, Tolerance,
-    Tone, Transient, Voltage, node_key,
+    Check, ComplexHz, Frequency, OperatingPoint, PoleZero, Response, Signal,
+    Spectra, Tolerance, Tone, Transient, Voltage, node_key,
 };
 pub use check::{
     CheckError, ExpectError, Expectation, Outcome, Report, Waveform,
@@ -26,8 +26,8 @@ pub use kicad::{
     VoltageOrigin, export_design, export_netlist,
 };
 pub use kitest_scope::{
-    AcTrace, Capture, Data, Expectation as ScopeExpectation,
-    FileError as ScopeFileError, Region, Trace,
+    AcTrace, Capture, ComplexPoint, Data, Expectation as ScopeExpectation,
+    FileError as ScopeFileError, PoleZeroTrace, Region, Trace,
 };
 pub use models::{ModelEntry, ModelError, ModelKind, ModelLibrary};
 pub use sim::{

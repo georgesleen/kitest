@@ -58,6 +58,38 @@ impl<'a> Signal<'a> {
             .unwrap_or(f64::NAN)
     }
 
+    /// Clamped `(start, end)` window over the signal's time axis, or `None`
+    /// when the signal is empty or the window is invalid (`end < start`).
+    pub fn window(
+        &self,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Option<(f64, f64)> {
+        let (&first, &last) = (self.time.first()?, self.time.last()?);
+        let lo = start.unwrap_or(first).max(first);
+        let hi = end.unwrap_or(last).min(last);
+        (lo <= hi).then_some((lo, hi))
+    }
+
+    /// Minimum and maximum values within `[start, end]` (defaulting to the
+    /// full time span), or `None` when no samples fall in the window.
+    pub fn extrema(
+        &self,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Option<(f64, f64)> {
+        let (lo, hi) = self.window(start, end)?;
+        let mut min = f64::INFINITY;
+        let mut max = f64::NEG_INFINITY;
+        for (&t, &v) in self.time.iter().zip(self.values.iter()) {
+            if t >= lo && t <= hi {
+                min = min.min(v);
+                max = max.max(v);
+            }
+        }
+        (min <= max).then_some((min, max))
+    }
+
     fn curve(&self) -> Curve<'a> {
         Curve::new(self.time, self.values)
     }

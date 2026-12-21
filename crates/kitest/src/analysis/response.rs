@@ -46,6 +46,17 @@ impl<'a> Response<'a> {
         let i = self.nearest(frequency)?;
         Some(self.values[i].arg().to_degrees())
     }
+
+    /// Extracts open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
+    /// in Hz (`s / 2π`) via rational Vector Fitting.
+    pub fn pole_zero(
+        &self,
+        order: Option<usize>,
+    ) -> Option<kitest_measure::PoleZero> {
+        let re: Vec<f64> = self.values.iter().map(|v| v.re).collect();
+        let im: Vec<f64> = self.values.iter().map(|v| v.im).collect();
+        kitest_measure::pole_zero(self.frequency, &re, &im, order)
+    }
 }
 
 #[cfg(test)]

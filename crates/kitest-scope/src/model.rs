@@ -4,11 +4,76 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use kitest_scope::{Capture, Data, FileError};
+use kitest_scope::{Capture, ComplexPoint, Data, FileError, PoleZeroTrace};
 use serde_json::{Value as Json, json};
 
 use crate::control::{Command, Edge, Error, Format, ViewName};
 use crate::plot;
+
+/// The active instrument shown in the central panel: either time/frequency
+/// curves or a 2D complex s-plane pole-zero plot.
+pub enum Instrument {
+    Curves(Box<plot::View>),
+    PoleZero(plot::PzView),
+}
+
+impl Instrument {
+    pub fn fit(&mut self, shown: &[bool]) {
+        match self {
+            Self::Curves(view) => view.fit(shown),
+            Self::PoleZero(pz) => pz.fit(shown),
+        }
+    }
+
+    pub fn status(&self) -> String {
+        match self {
+            Self::Curves(view) => view.status(),
+            Self::PoleZero(pz) => pz.status(),
+        }
+    }
+
+    pub fn state(&self, shown: &[bool]) -> Json {
+        match self {
+            Self::Curves(view) => json!(view.state(shown)),
+            Self::PoleZero(pz) => pz.state(shown),
+        }
+    }
+
+    pub fn csv(&self, shown: &[bool]) -> String {
+        match self {
+            Self::Curves(view) => view.csv(shown),
+            Self::PoleZero(pz) => pz.csv(shown),
+        }
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut eframe::egui::Ui,
+        shown: &[bool],
+    ) -> Vec<Command> {
+        match self {
+            Self::Curves(view) => view.show(ui, shown),
+            Self::PoleZero(pz) => {
+                pz.show(ui, shown);
+                Vec::new()
+            }
+        }
+    }
+
+    pub fn as_curves(&self) -> Option<&plot::View> {
+        match self {
+            Self::Curves(view) => Some(view),
+            Self::PoleZero(_) => None,
+        }
+    }
+
+    pub fn as_curves_mut(&mut self) -> Option<&mut plot::View> {
+        match self {
+            Self::Curves(view) => Some(view),
+            Self::PoleZero(_) => None,
+        }
+    }
+}
 
 /// The open capture and how it is shown.
 pub struct Model {
@@ -17,8 +82,8 @@ pub struct Model {
     family: Vec<Capture>,
     names: Vec<String>,
     shown: Vec<bool>,
-    view: plot::View,
-    derived: Option<(ViewName, plot::View)>,
+    view: Instrument,
+    derived: Option<(ViewName, Instrument)>,
     modified: Option<SystemTime>,
 }
 
@@ -30,6 +95,11 @@ impl Model {
     /// When the capture cannot be read.
     pub fn load(path: &Path) -> Result<Self, FileError> {
         let capture = Capture::load(path)?;
+        Ok(Self::from_capture(path, capture))
+    }
+
+    /// Builds a model from an already-loaded `capture` at `path`.
+    pub fn from_capture(path: &Path, capture: Capture) -> Self {
         let (names, mut view) = family_view(std::slice::from_ref(&capture));
         let shown = initial_shown(std::slice::from_ref(&capture), &names);
         view.fit(&shown);
@@ -46,7 +116,7 @@ impl Model {
         if initial_spectrum(&model.family[0]) {
             let _ = model.set_view(ViewName::Spectrum);
         }
-        Ok(model)
+        model
     }
 
     /// The open capture's file.
@@ -60,6 +130,15 @@ impl Model {
             || self.path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         )
+    }
+
+    /// Short tab title for the open capture.
+    pub fn tab_title(&self) -> String {
+        if !self.capture_name.is_empty() {
+            self.capture_name.clone()
+        } else {
+            self.file()
+        }
     }
 
     /// The traces, by name, in capture order.
@@ -79,13 +158,19 @@ impl Model {
             .map_or(ViewName::Primary, |(name, _)| *name)
     }
 
-    /// The capture's own view, which triggers and references change.
-    pub fn primary(&self) -> &plot::View {
+    /// The capture's own primary instrument.
+    #[cfg(test)]
+    pub fn primary(&self) -> &Instrument {
         &self.view
     }
 
+    /// The capture's own curves view, if primary is curves (waveform or Bode).
+    pub fn primary_curves(&self) -> Option<&plot::View> {
+        self.view.as_curves()
+    }
+
     /// The view on show, with the flags of the traces it shows.
-    pub fn active_mut(&mut self) -> (&mut plot::View, &[bool]) {
+    pub fn active_mut(&mut self) -> (&mut Instrument, &[bool]) {
         match &mut self.derived {
             Some((_, view)) => (view, &self.shown),
             None => (&mut self.view, &self.shown),
@@ -93,7 +178,7 @@ impl Model {
     }
 
     /// The view on show.
-    pub fn active(&self) -> &plot::View {
+    pub fn active(&self) -> &Instrument {
         self.derived.as_ref().map_or(&self.view, |(_, view)| view)
     }
 
@@ -102,14 +187,24 @@ impl Model {
         modified(&self.path) > self.modified
     }
 
+    /// Whether `capture` belongs to the same named capture family and data kind.
+    pub fn same_family(&self, capture: &Capture) -> bool {
+        capture.name == self.capture_name
+            && std::mem::discriminant(&capture.data)
+                == std::mem::discriminant(&self.family[0].data)
+    }
+
     /// The instruments the capture can be shown in.
     pub fn views(&self) -> Vec<ViewName> {
         let mut views = vec![ViewName::Primary];
-        if self.view.can_trigger() {
-            views.push(ViewName::Spectrum);
-        }
-        if self.view.can_reference() {
-            views.push(ViewName::GroupDelay);
+        if let Some(curves) = self.view.as_curves() {
+            if curves.can_trigger() {
+                views.push(ViewName::Spectrum);
+            }
+            if curves.can_reference() {
+                views.push(ViewName::GroupDelay);
+                views.push(ViewName::PoleZero);
+            }
         }
         views
     }
@@ -131,9 +226,15 @@ impl Model {
             Command::Show { trace, shown } => {
                 let index = self.trace(&trace)?;
                 self.shown[index] = shown;
+                if matches!(self.view_name(), ViewName::PoleZero) {
+                    self.rederive();
+                }
             }
             Command::Zoom { x, y, pane } => {
-                let (view, _) = self.active_mut();
+                let (inst, _) = self.active_mut();
+                let view = inst.as_curves_mut().ok_or_else(|| {
+                    Error::failed("zoom command applies to curve views")
+                })?;
                 if let Some(x) = x {
                     view.zoom_x(x).map_err(Error::invalid)?;
                 }
@@ -147,7 +248,10 @@ impl Model {
                 view.fit(&shown);
             }
             Command::Cursors { a, b } => {
-                let (view, _) = self.active_mut();
+                let (inst, _) = self.active_mut();
+                let view = inst.as_curves_mut().ok_or_else(|| {
+                    Error::failed("cursors apply to curve views")
+                })?;
                 view.set_cursors(a, b).map_err(Error::invalid)?;
             }
             Command::Measure {
@@ -156,19 +260,27 @@ impl Model {
                 measurements,
                 over,
             } => {
-                let readings = self
-                    .active()
+                let view = self.active().as_curves().ok_or_else(|| {
+                    Error::failed("measurements apply to curve views")
+                })?;
+                let readings = view
                     .measure(&trace, quantity.as_deref(), &measurements, over)
                     .map_err(Error::invalid)?;
                 return Ok(json!(readings));
             }
             Command::Measurements { pane, measurements } => {
-                let (view, _) = self.active_mut();
+                let (inst, _) = self.active_mut();
+                let view = inst.as_curves_mut().ok_or_else(|| {
+                    Error::failed("measurements apply to curve views")
+                })?;
                 view.set_measurements(pane, measurements)
                     .map_err(Error::invalid)?;
             }
             Command::Harmonics { shown } => {
-                let (view, _) = self.active_mut();
+                let (inst, _) = self.active_mut();
+                let view = inst.as_curves_mut().ok_or_else(|| {
+                    Error::failed("harmonics apply to spectrum views")
+                })?;
                 view.set_harmonics(shown).map_err(Error::invalid)?;
             }
             Command::Move {
@@ -176,34 +288,48 @@ impl Model {
                 quantity,
                 to,
             } => {
-                let (view, shown) = self.active_mut();
+                let (inst, shown) = self.active_mut();
                 let shown = shown.to_vec();
+                let view = inst.as_curves_mut().ok_or_else(|| {
+                    Error::failed("move applies to curve views")
+                })?;
                 view.move_channel(&trace, quantity.as_deref(), to, &shown)
                     .map_err(Error::invalid)?;
             }
             Command::Reference { trace } => {
-                if !self.view.can_reference() {
+                let trace =
+                    trace.map(|trace| self.trace(&trace)).transpose()?;
+                let Some(curves) = self.view.as_curves_mut() else {
+                    return Err(Error::failed(
+                        "only a Bode view has a reference trace",
+                    ));
+                };
+                if !curves.can_reference() {
                     return Err(Error::failed(
                         "only a Bode view has a reference trace",
                     ));
                 }
-                let trace =
-                    trace.map(|trace| self.trace(&trace)).transpose()?;
-                self.view.set_reference(trace, &self.shown);
+                curves.set_reference(trace, &self.shown);
                 self.rederive();
             }
             Command::Trigger { trace, edge, level } => {
-                if !self.view.can_trigger() {
+                let trace =
+                    trace.map(|trace| self.trace(&trace)).transpose()?;
+                let Some(curves) = self.view.as_curves_mut() else {
+                    return Err(Error::failed(
+                        "only a transient view has a trigger",
+                    ));
+                };
+                if !curves.can_trigger() {
                     return Err(Error::failed(
                         "only a transient view has a trigger",
                     ));
                 }
                 let rising = edge == Edge::Rising;
                 match (trace, level) {
-                    (None, _) => self.view.clear_trigger(&self.shown),
+                    (None, _) => curves.clear_trigger(&self.shown),
                     (Some(trace), Some(level)) => {
-                        let trace = self.trace(&trace)?;
-                        self.view.set_trigger_level(
+                        curves.set_trigger_level(
                             trace,
                             level,
                             rising,
@@ -211,13 +337,12 @@ impl Model {
                         );
                     }
                     (Some(trace), None) => {
-                        if !self.view.can_set_trigger() {
+                        if !curves.can_set_trigger() {
                             return Err(Error::invalid(
                                 "give a level, or place cursor A at the trigger level",
                             ));
                         }
-                        let trace = self.trace(&trace)?;
-                        self.view.set_trigger(trace, rising, &self.shown);
+                        curves.set_trigger(trace, rising, &self.shown);
                     }
                 }
                 self.rederive();
@@ -270,9 +395,13 @@ impl Model {
         let capture = Capture::load(path).map_err(|error| {
             Error::failed(format!("{}: {error}", path.display()))
         })?;
-        let same = capture.name == self.capture_name
-            && std::mem::discriminant(&capture.data)
-                == std::mem::discriminant(&self.family[0].data);
+        self.open_capture(path, capture);
+        Ok(())
+    }
+
+    /// Opens an already-loaded `capture` at `path` into this model.
+    pub fn open_capture(&mut self, path: &Path, capture: Capture) {
+        let same = self.same_family(&capture);
         if same {
             match self
                 .family
@@ -304,7 +433,18 @@ impl Model {
         };
         let name = self.view_name();
         if same {
-            self.view.replace(view, &shown, false);
+            match (&mut self.view, view) {
+                (Instrument::Curves(old), Instrument::Curves(next)) => {
+                    old.replace(*next, &shown, false);
+                }
+                (Instrument::PoleZero(old), Instrument::PoleZero(next)) => {
+                    old.replace(next, &shown, false);
+                }
+                (_, mut next) => {
+                    next.fit(&shown);
+                    self.view = next;
+                }
+            }
         } else {
             view.fit(&shown);
             self.view = view;
@@ -329,7 +469,6 @@ impl Model {
         } else {
             let _ = self.set_view(name);
         }
-        Ok(())
     }
 
     /// Shows the instrument `name`.
@@ -341,14 +480,36 @@ impl Model {
         let derived = match name {
             ViewName::Primary => None,
             ViewName::Spectrum => {
-                Some(self.view.spectrum(&self.shown).ok_or_else(|| {
+                let curves = self.view.as_curves().ok_or_else(|| {
                     Error::failed("a spectrum needs a transient capture with a shown trace")
-                })?)
+                })?;
+                Some(Instrument::Curves(Box::new(
+                    curves.spectrum(&self.shown).ok_or_else(|| {
+                        Error::failed("a spectrum needs a transient capture with a shown trace")
+                    })?,
+                )))
             }
             ViewName::GroupDelay => {
-                Some(self.view.group_delay(&self.shown).ok_or_else(|| {
-                    Error::failed("a group delay needs an AC sweep with a shown trace")
-                })?)
+                let curves = self.view.as_curves().ok_or_else(|| {
+                    Error::failed(
+                        "a group delay needs an AC sweep with a shown trace",
+                    )
+                })?;
+                Some(Instrument::Curves(Box::new(
+                    curves.group_delay(&self.shown).ok_or_else(|| {
+                        Error::failed("a group delay needs an AC sweep with a shown trace")
+                    })?,
+                )))
+            }
+            ViewName::PoleZero => {
+                let mut pz = derive_pole_zero(&self.family, &self.shown)
+                    .ok_or_else(|| {
+                        Error::failed(
+                            "a pole-zero view needs an AC sweep with at least 4 points",
+                        )
+                    })?;
+                pz.fit(&self.shown);
+                Some(Instrument::PoleZero(pz))
             }
         };
         self.derived = derived.map(|view| (name, view));
@@ -361,14 +522,33 @@ impl Model {
             return;
         };
         let next = match name {
-            ViewName::Spectrum => self.view.spectrum(&self.shown),
-            ViewName::GroupDelay => self.view.group_delay(&self.shown),
+            ViewName::Spectrum => self
+                .view
+                .as_curves()
+                .and_then(|v| v.spectrum(&self.shown))
+                .map(|v| Instrument::Curves(Box::new(v))),
+            ViewName::GroupDelay => self
+                .view
+                .as_curves()
+                .and_then(|v| v.group_delay(&self.shown))
+                .map(|v| Instrument::Curves(Box::new(v))),
+            ViewName::PoleZero => derive_pole_zero(&self.family, &self.shown)
+                .map(Instrument::PoleZero),
             ViewName::Primary => None,
         };
-        if let Some(next) = next {
-            old.replace(next, &self.shown, false);
-        } else {
-            self.derived = None;
+        match (old, next) {
+            (Instrument::Curves(old_v), Some(Instrument::Curves(next_v))) => {
+                old_v.replace(*next_v, &self.shown, false);
+            }
+            (
+                Instrument::PoleZero(old_pz),
+                Some(Instrument::PoleZero(next_pz)),
+            ) => {
+                old_pz.replace(next_pz, &self.shown, true);
+            }
+            _ => {
+                self.derived = None;
+            }
         }
     }
 
@@ -386,38 +566,122 @@ impl Model {
     }
 }
 
+/// Fits poles, zeros, and closed-loop poles for currently shown traces of an AC
+/// capture family (skipping hidden traces to keep toggles snappy).
+fn derive_pole_zero(
+    family: &[Capture],
+    shown: &[bool],
+) -> Option<plot::PzView> {
+    let mut traces = Vec::new();
+    let mut idx = 0usize;
+    for capture in family {
+        let Data::Ac {
+            frequency,
+            traces: ac_traces,
+        } = &capture.data
+        else {
+            return None;
+        };
+        let suffix = capture
+            .corner
+            .as_deref()
+            .map_or_else(String::new, |corner| format!(" [{corner}]"));
+        for ac in ac_traces {
+            let visible = shown.get(idx).copied().unwrap_or(true);
+            idx += 1;
+            let fitted = visible
+                .then(|| {
+                    kitest_measure::pole_zero(frequency, &ac.re, &ac.im, None)
+                })
+                .flatten();
+            let (poles, zeros, closed_loop_poles) = match fitted {
+                Some(pz) => (
+                    pz.poles
+                        .into_iter()
+                        .map(|p| ComplexPoint { re: p.re, im: p.im })
+                        .collect(),
+                    pz.zeros
+                        .into_iter()
+                        .map(|z| ComplexPoint { re: z.re, im: z.im })
+                        .collect(),
+                    pz.closed_loop_poles
+                        .into_iter()
+                        .map(|p| ComplexPoint { re: p.re, im: p.im })
+                        .collect(),
+                ),
+                None => (Vec::new(), Vec::new(), Vec::new()),
+            };
+            traces.push(PoleZeroTrace {
+                name: format!("{}{suffix}", ac.name),
+                poles,
+                zeros,
+                closed_loop_poles,
+            });
+        }
+    }
+    (!traces.is_empty()).then(|| plot::PzView::new(traces, Vec::new()))
+}
+
 /// The capture's trace names and plot view.
-fn capture_view(capture: &Capture) -> (Vec<String>, plot::View) {
+fn capture_view(capture: &Capture) -> (Vec<String>, Instrument) {
     match &capture.data {
         Data::Transient { time, traces } => (
             traces.iter().map(|trace| trace.name.clone()).collect(),
-            plot::time::view(time, traces, &capture.expectations),
+            Instrument::Curves(Box::new(plot::time::view(
+                time,
+                traces,
+                &capture.expectations,
+            ))),
         ),
         Data::Ac { frequency, traces } => (
             traces.iter().map(|trace| trace.name.clone()).collect(),
-            plot::bode::view(frequency, traces, &capture.expectations),
+            Instrument::Curves(Box::new(plot::bode::view(
+                frequency,
+                traces,
+                &capture.expectations,
+            ))),
+        ),
+        Data::PoleZero { traces } => (
+            traces.iter().map(|trace| trace.name.clone()).collect(),
+            Instrument::PoleZero(plot::PzView::new(
+                traces.clone(),
+                capture.expectations.clone(),
+            )),
         ),
     }
 }
 
 /// Builds each run independently, preserving its sampling grid.
-fn family_view(captures: &[Capture]) -> (Vec<String>, plot::View) {
+fn family_view(captures: &[Capture]) -> (Vec<String>, Instrument) {
     let mut names = Vec::new();
-    let mut combined: Option<plot::View> = None;
+    let mut combined: Option<Instrument> = None;
     for (run, capture) in captures.iter().enumerate() {
         let (run_names, mut view) = capture_view(capture);
         let suffix = capture
             .corner
             .as_deref()
             .map_or_else(String::new, |corner| format!(" [{corner}]"));
-        view.name_run(run, names.len(), &suffix);
+        match &mut view {
+            Instrument::Curves(curves) => {
+                curves.name_run(run, names.len(), &suffix);
+            }
+            Instrument::PoleZero(pz) => {
+                pz.name_run(&suffix);
+            }
+        }
         names.extend(
             run_names.into_iter().map(|name| format!("{name}{suffix}")),
         );
-        if let Some(combined) = &mut combined {
-            combined.append(view);
-        } else {
-            combined = Some(view);
+        match (&mut combined, view) {
+            (Some(Instrument::Curves(c)), Instrument::Curves(v)) => {
+                c.append(*v);
+            }
+            (Some(Instrument::PoleZero(c)), Instrument::PoleZero(v)) => {
+                c.append(v);
+            }
+            (slot, v) => {
+                *slot = Some(v);
+            }
         }
     }
     (
@@ -468,6 +732,33 @@ fn initial_shown(family: &[Capture], names: &[String]) -> Vec<bool> {
     if names.len() > LARGE_CAPTURE
         && names.iter().any(|name| name.starts_with('/'))
     {
+        // In AC captures, hide identically-zero DC rails (e.g. /gnd, /vin)
+        // when non-zero named AC signals exist.
+        let nonzero: Vec<bool> = family
+            .iter()
+            .flat_map(|capture| match &capture.data {
+                Data::Ac { traces, .. } => traces
+                    .iter()
+                    .map(|t| {
+                        t.re.iter()
+                            .zip(&t.im)
+                            .any(|(&r, &i)| r.hypot(i) > 1e-15)
+                    })
+                    .collect::<Vec<_>>(),
+                Data::Transient { traces, .. } => vec![true; traces.len()],
+                Data::PoleZero { traces } => vec![true; traces.len()],
+            })
+            .collect();
+        let shown: Vec<bool> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                name.starts_with('/') && nonzero.get(i).copied().unwrap_or(true)
+            })
+            .collect();
+        if shown.iter().any(|&flag| flag) {
+            return shown;
+        }
         return names.iter().map(|name| name.starts_with('/')).collect();
     }
     vec![true; names.len()]
@@ -812,7 +1103,7 @@ mod tests {
         assert_eq!(first[0], "1");
         assert_eq!(first[1], "");
         assert_eq!(first[3], "");
-        let delay = view.group_delay(&[true; 2]).unwrap();
+        let delay = view.as_curves().unwrap().group_delay(&[true; 2]).unwrap();
         assert!(
             delay
                 .measure(
@@ -896,5 +1187,102 @@ mod tests {
             model.state()["plot"]["panes"][0]["channels"],
             serde_json::json!(["out [long]", "out [short]"])
         );
+    }
+
+    #[test]
+    fn ac_capture_derives_pole_zero_view_and_exports_csv() {
+        let directory = tempfile::tempdir().unwrap();
+        // 1st-order RC low-pass with pole at -1 kHz.
+        let freqs: Vec<f64> = (0..80)
+            .map(|i| 10.0 * 10_000f64.powf(f64::from(i) / 79.0))
+            .collect();
+        let mut re = Vec::with_capacity(freqs.len());
+        let mut im = Vec::with_capacity(freqs.len());
+        for &f in &freqs {
+            let x = f / 1000.0;
+            let denom = 1.0 + x * x;
+            re.push(1.0 / denom);
+            im.push(-x / denom);
+        }
+        let capture = Capture::new(
+            "rc_bode",
+            Data::Ac {
+                frequency: freqs,
+                traces: vec![kitest_scope::AcTrace {
+                    name: "/out".into(),
+                    re,
+                    im,
+                }],
+            },
+        );
+        let path = directory.path().join("rc_bode.json");
+        capture.save(&path).unwrap();
+
+        let mut model = Model::load(&path).unwrap();
+        assert!(model.views().contains(&ViewName::PoleZero));
+        let state = model
+            .apply(Command::View {
+                name: ViewName::PoleZero,
+            })
+            .unwrap();
+        assert_eq!(state["view"], "pole_zero");
+        assert_eq!(state["plot"]["kind"], "pole_zero");
+        let poles = state["plot"]["traces"][0]["poles_hz"].as_array().unwrap();
+        assert_eq!(poles.len(), 1);
+        let p_re = poles[0]["re"].as_f64().unwrap();
+        assert!((p_re + 1000.0).abs() < 5.0, "pole re={p_re}");
+
+        let csv_path = directory.path().join("pz.csv");
+        model
+            .apply(Command::Save {
+                format: crate::control::Format::Csv,
+                path: csv_path.clone(),
+            })
+            .unwrap();
+        let csv = std::fs::read_to_string(&csv_path).unwrap();
+        assert!(
+            csv.contains("trace,kind,re_hz,im_hz,natural_hz,damping_ratio")
+        );
+        assert!(csv.contains("/out,pole,"));
+    }
+
+    #[test]
+    fn standalone_pole_zero_capture_loads_directly() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut capture = Capture::new(
+            "buck_pz",
+            Data::PoleZero {
+                traces: vec![kitest_scope::PoleZeroTrace {
+                    name: "/loop_gain".into(),
+                    poles: vec![kitest_scope::ComplexPoint {
+                        re: -796.0,
+                        im: 0.0,
+                    }],
+                    zeros: vec![kitest_scope::ComplexPoint {
+                        re: -946.0,
+                        im: 0.0,
+                    }],
+                    closed_loop_poles: vec![kitest_scope::ComplexPoint {
+                        re: -49_500.0,
+                        im: 0.0,
+                    }],
+                }],
+            },
+        );
+        capture.expectations.push(Expectation {
+            trace: "/loop_gain".into(),
+            passed: true,
+            message: "stable".into(),
+            region: Region::Stability {
+                min_damping: Some(0.7),
+            },
+        });
+        let path = directory.path().join("buck_pz.json");
+        capture.save(&path).unwrap();
+
+        let model = Model::load(&path).unwrap();
+        assert_eq!(model.tab_title(), "buck_pz");
+        assert_eq!(model.view_name(), ViewName::Primary);
+        assert_eq!(model.state()["plot"]["kind"], "pole_zero");
     }
 }

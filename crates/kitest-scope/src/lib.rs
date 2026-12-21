@@ -42,6 +42,8 @@ pub enum Data {
         frequency: Vec<f64>,
         traces: Vec<AcTrace>,
     },
+    /// Complex s-plane poles and zeros (`s / 2π`, in Hz).
+    PoleZero { traces: Vec<PoleZeroTrace> },
 }
 
 /// One node's real values, one per point of the capture's axis.
@@ -58,6 +60,23 @@ pub struct AcTrace {
     pub name: String,
     pub re: Vec<f64>,
     pub im: Vec<f64>,
+}
+
+/// One complex root on the s-plane, in Hz (`s / 2π`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ComplexPoint {
+    pub re: f64,
+    pub im: f64,
+}
+
+/// One trace's open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PoleZeroTrace {
+    pub name: String,
+    pub poles: Vec<ComplexPoint>,
+    pub zeros: Vec<ComplexPoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed_loop_poles: Vec<ComplexPoint>,
 }
 
 /// One check on a trace: where it expected the trace to be, and whether it was.
@@ -98,6 +117,19 @@ pub enum Region {
         fundamental: f64,
         amplitude: f64,
         maximum: f64,
+    },
+    /// Keep-out ceiling: trace must stay at or below `limit` from `start` to
+    /// `end`; the forbidden fail zone lies above `limit`.
+    Ceiling { start: f64, end: f64, limit: f64 },
+    /// Keep-out floor: trace must stay at or above `limit` from `start` to
+    /// `end`; the forbidden fail zone lies below `limit`.
+    Floor { start: f64, end: f64, limit: f64 },
+    /// Complex s-plane stability requirement: closed-loop poles must stay in
+    /// the left-half plane (`re < 0`), optionally with damping ratio at least
+    /// `min_damping`.
+    Stability {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min_damping: Option<f64>,
     },
 }
 
@@ -187,6 +219,9 @@ impl Capture {
             Data::Ac { traces, .. } => {
                 traces.iter().map(|trace| trace.name.as_str()).collect()
             }
+            Data::PoleZero { traces } => {
+                traces.iter().map(|trace| trace.name.as_str()).collect()
+            }
         }
     }
 
@@ -211,6 +246,7 @@ impl Capture {
                     || short(&trace.name, trace.im.len(), frequency.len()),
                 )
             }),
+            Data::PoleZero { .. } => None,
         };
         if let Some(problem) = problem {
             return Err(problem);
@@ -327,5 +363,81 @@ mod tests {
         assert!(
             matches!(Capture::load(&path), Err(FileError::UnknownTrace(trace)) if trace == "vin")
         );
+    }
+
+    #[test]
+    fn pole_zero_and_keepout_regions_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let pz = Capture {
+            name: "buck_pz".into(),
+            corner: None,
+            data: Data::PoleZero {
+                traces: vec![PoleZeroTrace {
+                    name: "/loop_gain".into(),
+                    poles: vec![ComplexPoint {
+                        re: -796.0,
+                        im: 0.0,
+                    }],
+                    zeros: vec![ComplexPoint {
+                        re: -946.0,
+                        im: 0.0,
+                    }],
+                    closed_loop_poles: vec![ComplexPoint {
+                        re: -49_500.0,
+                        im: 0.0,
+                    }],
+                }],
+            },
+            expectations: vec![Expectation {
+                trace: "/loop_gain".into(),
+                passed: true,
+                message: "all closed-loop poles in LHP".into(),
+                region: Region::Stability {
+                    min_damping: Some(0.7),
+                },
+            }],
+            inputs: Vec::new(),
+        };
+        let path = dir.path().join("pz.json");
+        pz.save(&path).unwrap();
+        assert_eq!(Capture::load(&path).unwrap(), pz);
+
+        let tran = Capture {
+            name: "step".into(),
+            corner: None,
+            data: Data::Transient {
+                time: vec![0.0, 1.0],
+                traces: vec![Trace {
+                    name: "/5v".into(),
+                    values: vec![5.0, 5.1],
+                }],
+            },
+            expectations: vec![
+                Expectation {
+                    trace: "/5v".into(),
+                    passed: true,
+                    message: "below max".into(),
+                    region: Region::Ceiling {
+                        start: 0.0,
+                        end: 1.0,
+                        limit: 5.25,
+                    },
+                },
+                Expectation {
+                    trace: "/5v".into(),
+                    passed: true,
+                    message: "above min".into(),
+                    region: Region::Floor {
+                        start: 0.0,
+                        end: 1.0,
+                        limit: 4.75,
+                    },
+                },
+            ],
+            inputs: Vec::new(),
+        };
+        let path2 = dir.path().join("step.json");
+        tran.save(&path2).unwrap();
+        assert_eq!(Capture::load(&path2).unwrap(), tran);
     }
 }

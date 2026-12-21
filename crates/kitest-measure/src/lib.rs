@@ -1,8 +1,10 @@
 //! Measurements of sampled curves, shared by kitest's checks and its scope.
 
+mod pz;
 mod spectrum;
 mod vna;
 
+pub use pz::{ComplexHz, PoleZero, pole_zero};
 pub use spectrum::{Spectrum, Tone};
 pub use vna::{gain_margin, group_delay, phase_margin};
 
@@ -58,6 +60,9 @@ impl<'a> Curve<'a> {
             return None;
         }
         let (x0, y0) = (self.x[k - 1], self.y[k - 1]);
+        if y0 == y1 {
+            return Some(y0);
+        }
         Some(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
     }
 
@@ -308,6 +313,11 @@ mod tests {
         assert_eq!(c.at(2.0), Some(1.0));
         assert_eq!(c.at(3.0), Some(0.0));
         assert_eq!(c.at(-0.1), None);
+
+        // Equal endpoints (including -inf dB on zero-AC rails) must not yield NaN.
+        let inf = [f64::NEG_INFINITY, f64::NEG_INFINITY];
+        let c_inf = Curve::new(&[1.0, 10.0], &inf);
+        assert_eq!(c_inf.at(5.0), Some(f64::NEG_INFINITY));
         assert_eq!(c.at(3.1), None);
         assert_eq!(c.at(f64::NAN), None);
     }

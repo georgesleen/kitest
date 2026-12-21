@@ -9,10 +9,11 @@ use pyo3_stub_gen::derive::{
 };
 
 use ::kitest::{
-    Ac, AcSupply, Backend, Capture, Check, Config, Corner, DcSupply, Design,
-    Frequency, Ltspice, ModelLibrary, Ngspice, OperatingPoint, Outcome, Power,
-    Probe, Pulse, Rail, RailKind, Response, Signal, Sin, Spectra, Sweep,
-    Tolerance, Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
+    Ac, AcSupply, Backend, Capture, Check, ComplexPoint, Config, Corner, Data,
+    DcSupply, Design, Frequency, Ltspice, ModelLibrary, Ngspice,
+    OperatingPoint, Outcome, PoleZero, PoleZeroTrace, Power, Probe, Pulse,
+    Rail, RailKind, Response, Signal, Sin, Spectra, Sweep, Tolerance, Tone,
+    Tran, TranSource, Transient, Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -1129,6 +1130,80 @@ impl PySignal {
         }
     }
 
+    /// Whether the signal stays at or below `limit` over `[start, end]`,
+    /// attaching a red keep-out ceiling fail box above `limit`.
+    #[pyo3(signature = (limit, *, start = None, end = None))]
+    fn stays_below(
+        &self,
+        limit: f64,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> PyCheck {
+        let signal = Signal::new(&self.time, &self.values);
+        PyCheck {
+            inner: Check::stays_below(&signal, limit, start, end),
+        }
+    }
+
+    /// Whether the signal stays at or above `limit` over `[start, end]`,
+    /// attaching a red keep-out floor fail box below `limit`.
+    #[pyo3(signature = (limit, *, start = None, end = None))]
+    fn stays_above(
+        &self,
+        limit: f64,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> PyCheck {
+        let signal = Signal::new(&self.time, &self.values);
+        PyCheck {
+            inner: Check::stays_above(&signal, limit, start, end),
+        }
+    }
+
+    /// Whether the signal overshoots `target` by at most `tolerance`,
+    /// attaching a keep-out ceiling fail box at `target + tolerance`.
+    #[pyo3(signature = (target, tolerance, *, start = None, end = None))]
+    fn overshoot_within(
+        &self,
+        target: f64,
+        tolerance: PyTolerance,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> PyCheck {
+        let signal = Signal::new(&self.time, &self.values);
+        PyCheck {
+            inner: Check::overshoot_within(
+                &signal,
+                target,
+                tolerance.inner,
+                start,
+                end,
+            ),
+        }
+    }
+
+    /// Whether the signal undershoots `target` by at most `tolerance`,
+    /// attaching a keep-out floor fail box at `target - tolerance`.
+    #[pyo3(signature = (target, tolerance, *, start = None, end = None))]
+    fn undershoot_within(
+        &self,
+        target: f64,
+        tolerance: PyTolerance,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> PyCheck {
+        let signal = Signal::new(&self.time, &self.values);
+        PyCheck {
+            inner: Check::undershoot_within(
+                &signal,
+                target,
+                tolerance.inner,
+                start,
+                end,
+            ),
+        }
+    }
+
     fn overshoot(&self, target: f64) -> f64 {
         Signal::new(&self.time, &self.values).overshoot(target)
     }
@@ -1141,9 +1216,105 @@ impl PySignal {
     }
 }
 
+/// Extracted open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
+/// in Hz (`s / 2π`).
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "PoleZero")]
+struct PyPoleZero {
+    trace: String,
+    inner: PoleZero,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyPoleZero {
+    /// Open-loop poles in Hz (`σ/2π + j·ω/2π`).
+    fn poles(&self) -> Vec<Complex64> {
+        self.inner
+            .poles
+            .iter()
+            .map(|p| Complex64::new(p.re, p.im))
+            .collect()
+    }
+
+    /// Open-loop zeros in Hz (`σ/2π + j·ω/2π`).
+    fn zeros(&self) -> Vec<Complex64> {
+        self.inner
+            .zeros
+            .iter()
+            .map(|z| Complex64::new(z.re, z.im))
+            .collect()
+    }
+
+    /// Closed-loop poles (`1 + H(s) = 0`) in Hz (`σ/2π + j·ω/2π`).
+    fn closed_loop_poles(&self) -> Vec<Complex64> {
+        self.inner
+            .closed_loop_poles
+            .iter()
+            .map(|p| Complex64::new(p.re, p.im))
+            .collect()
+    }
+
+    /// Relative RMS error of the rational fit against the AC frequency sweep.
+    fn fit_error(&self) -> f64 {
+        self.inner.fit_error
+    }
+
+    /// Smallest damping ratio `ζ` among all closed-loop poles.
+    fn min_damping(&self) -> Option<f64> {
+        self.inner.min_damping()
+    }
+
+    /// Check that every closed-loop pole lies in the stable left-half plane,
+    /// optionally requiring damping ratio at least `min_damping`.
+    #[pyo3(signature = (*, min_damping = None))]
+    fn is_stable(&self, min_damping: Option<f64>) -> PyCheck {
+        PyCheck {
+            inner: Check::stable(&self.inner, min_damping),
+        }
+    }
+
+    /// Saveable 2D s-plane pole-zero scope capture named `name`.
+    #[pyo3(signature = (name, *, trace = None))]
+    fn capture(&self, name: &str, trace: Option<&str>) -> PyCapture {
+        let trace_name = trace
+            .map(::kitest::node_key)
+            .unwrap_or_else(|| self.trace.clone());
+        PyCapture {
+            inner: Capture::new(
+                name,
+                Data::PoleZero {
+                    traces: vec![PoleZeroTrace {
+                        name: trace_name,
+                        poles: self
+                            .inner
+                            .poles
+                            .iter()
+                            .map(|p| ComplexPoint { re: p.re, im: p.im })
+                            .collect(),
+                        zeros: self
+                            .inner
+                            .zeros
+                            .iter()
+                            .map(|z| ComplexPoint { re: z.re, im: z.im })
+                            .collect(),
+                        closed_loop_poles: self
+                            .inner
+                            .closed_loop_poles
+                            .iter()
+                            .map(|p| ComplexPoint { re: p.re, im: p.im })
+                            .collect(),
+                    }],
+                },
+            ),
+        }
+    }
+}
+
 #[gen_stub_pyclass]
 #[pyclass(module = "kitest._kitest", name = "Response")]
 struct PyResponse {
+    trace: String,
     frequency: Vec<f64>,
     values: Vec<Complex64>,
 }
@@ -1169,6 +1340,23 @@ impl PyResponse {
         Response::new(&self.frequency, &self.values)
             .phase_deg_at(frequency)
             .ok_or_else(empty_response)
+    }
+
+    /// Extract open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
+    /// in Hz (`s / 2π`) via rational Vector Fitting.
+    #[pyo3(signature = (*, order = None))]
+    fn pole_zero(&self, order: Option<usize>) -> PyResult<PyPoleZero> {
+        let inner = Response::new(&self.frequency, &self.values)
+            .pole_zero(order)
+            .ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(
+                    "response cannot be fitted to poles and zeros (needs at least 4 finite AC points)",
+                )
+            })?;
+        Ok(PyPoleZero {
+            trace: self.trace.clone(),
+            inner,
+        })
     }
 }
 
@@ -1216,6 +1404,7 @@ impl PySpectra {
         self.inner
             .node(node)
             .map(|r| PyResponse {
+                trace: ::kitest::node_key(node),
                 frequency: r.frequency().to_vec(),
                 values: r.values().to_vec(),
             })
@@ -1267,6 +1456,7 @@ fn _kitest(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyFrequency>()?;
     m.add_class::<PyTone>()?;
     m.add_class::<PySignal>()?;
+    m.add_class::<PyPoleZero>()?;
     m.add_class::<PyResponse>()?;
     m.add_class::<PyTolerance>()?;
     m.add_class::<PyCheck>()?;

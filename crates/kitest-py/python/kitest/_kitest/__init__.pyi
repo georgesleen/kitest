@@ -25,6 +25,7 @@ __all__ = [
     "Ngspice",
     "OperatingPoint",
     "Outcome",
+    "PoleZero",
     "Power",
     "Probe",
     "ProbeError",
@@ -266,6 +267,42 @@ class Outcome:
         """
 
 @typing.final
+class PoleZero:
+    r"""
+    Extracted open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
+    in Hz (`s / 2π`).
+    """
+    def poles(self) -> builtins.list[builtins.complex]:
+        r"""
+        Open-loop poles in Hz (`σ/2π + j·ω/2π`).
+        """
+    def zeros(self) -> builtins.list[builtins.complex]:
+        r"""
+        Open-loop zeros in Hz (`σ/2π + j·ω/2π`).
+        """
+    def closed_loop_poles(self) -> builtins.list[builtins.complex]:
+        r"""
+        Closed-loop poles (`1 + H(s) = 0`) in Hz (`σ/2π + j·ω/2π`).
+        """
+    def fit_error(self) -> builtins.float:
+        r"""
+        Relative RMS error of the rational fit against the AC frequency sweep.
+        """
+    def min_damping(self) -> typing.Optional[builtins.float]:
+        r"""
+        Smallest damping ratio `ζ` among all closed-loop poles.
+        """
+    def is_stable(self, *, min_damping: typing.Optional[builtins.float] = None) -> Check:
+        r"""
+        Check that every closed-loop pole lies in the stable left-half plane,
+        optionally requiring damping ratio at least `min_damping`.
+        """
+    def capture(self, name: builtins.str, *, trace: typing.Optional[builtins.str] = None) -> Capture:
+        r"""
+        Saveable 2D s-plane pole-zero scope capture named `name`.
+        """
+
+@typing.final
 class Power:
     def rails(self) -> builtins.list[Rail]:
         r"""
@@ -354,6 +391,11 @@ class Response:
     def values(self) -> builtins.list[builtins.complex]: ...
     def gain_db_at(self, frequency: builtins.float) -> builtins.float: ...
     def phase_deg_at(self, frequency: builtins.float) -> builtins.float: ...
+    def pole_zero(self, *, order: typing.Optional[builtins.int] = None) -> PoleZero:
+        r"""
+        Extract open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
+        in Hz (`s / 2π`) via rational Vector Fitting.
+        """
 
 @typing.final
 class Signal:
@@ -363,6 +405,26 @@ class Signal:
         r"""
         Whether the signal stays within `tolerance` of `target` over the last
         `window` seconds.
+        """
+    def stays_below(self, limit: builtins.float, *, start: typing.Optional[builtins.float] = None, end: typing.Optional[builtins.float] = None) -> Check:
+        r"""
+        Whether the signal stays at or below `limit` over `[start, end]`,
+        attaching a red keep-out ceiling fail box above `limit`.
+        """
+    def stays_above(self, limit: builtins.float, *, start: typing.Optional[builtins.float] = None, end: typing.Optional[builtins.float] = None) -> Check:
+        r"""
+        Whether the signal stays at or above `limit` over `[start, end]`,
+        attaching a red keep-out floor fail box below `limit`.
+        """
+    def overshoot_within(self, target: builtins.float, tolerance: Tolerance, *, start: typing.Optional[builtins.float] = None, end: typing.Optional[builtins.float] = None) -> Check:
+        r"""
+        Whether the signal overshoots `target` by at most `tolerance`,
+        attaching a keep-out ceiling fail box at `target + tolerance`.
+        """
+    def undershoot_within(self, target: builtins.float, tolerance: Tolerance, *, start: typing.Optional[builtins.float] = None, end: typing.Optional[builtins.float] = None) -> Check:
+        r"""
+        Whether the signal undershoots `target` by at most `tolerance`,
+        attaching a keep-out floor fail box at `target - tolerance`.
         """
     def overshoot(self, target: builtins.float) -> builtins.float: ...
     def dominant_tone(self) -> Tone:

@@ -4,12 +4,14 @@ pub mod bode;
 mod decimate;
 mod measure;
 mod pane;
+pub mod pz;
 mod si;
 pub mod time;
 mod view;
 mod window;
 
 pub use measure::Measurement;
+pub use pz::PzView;
 pub use view::View;
 
 use eframe::egui::Color32;
@@ -199,6 +201,18 @@ fn axis(
         }
         quantity.tick(mark.value, spacing, (*range.start(), *range.end()))
     })
+}
+
+/// Whether `name` is an auto-generated KiCad net or a SPICE subcircuit
+/// internal node rather than a named schematic net.
+pub fn is_internal_trace(name: &str) -> bool {
+    if name.starts_with('/') {
+        return false;
+    }
+    name.starts_with("net-_")
+        || name.starts_with("unconnected-")
+        || name.contains('.')
+        || name.contains('#')
 }
 
 /// The fixed colour of the trace at `index`.

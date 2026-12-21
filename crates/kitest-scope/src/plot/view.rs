@@ -372,7 +372,7 @@ impl View {
         });
         self.apply_trigger(true);
         for pane in &mut self.panes {
-            pane.fit(&self.channels, shown);
+            pane.fit_expectations(&self.channels, shown, &self.expectations);
         }
     }
 
@@ -446,7 +446,9 @@ impl View {
                 .unwrap_or(0.0);
             match &mut expectation.region {
                 kitest_scope::Region::Band { start, end, .. }
-                | kitest_scope::Region::Swing { start, end, .. } => {
+                | kitest_scope::Region::Swing { start, end, .. }
+                | kitest_scope::Region::Ceiling { start, end, .. }
+                | kitest_scope::Region::Floor { start, end, .. } => {
                     *start -= offset;
                     *end -= offset;
                 }
@@ -520,7 +522,7 @@ impl View {
         self.reference_trace = trace;
         self.update_margins(shown);
         for pane in &mut self.panes {
-            pane.fit(&self.channels, shown);
+            pane.fit_expectations(&self.channels, shown, &self.expectations);
         }
     }
 
@@ -999,7 +1001,7 @@ impl View {
     pub fn fit(&mut self, shown: &[bool]) {
         self.link.x = fit_x(&self.channels, shown);
         for pane in &mut self.panes {
-            pane.fit(&self.channels, shown);
+            pane.fit_expectations(&self.channels, shown, &self.expectations);
         }
     }
 

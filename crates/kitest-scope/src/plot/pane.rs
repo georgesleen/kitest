@@ -81,14 +81,46 @@ impl Pane {
 
     /// Fits the y window to the shown channels, or to all of them if none is shown.
     pub fn fit(&mut self, all: &[Channel], shown: &[bool]) {
+        self.fit_expectations(all, shown, &[]);
+    }
+
+    /// Fits the y window to the shown channels plus any keep-out/band limits on
+    /// those traces so fail boxes are visible on screen without zooming out.
+    pub fn fit_expectations(
+        &mut self,
+        all: &[Channel],
+        shown: &[bool],
+        expectations: &[kitest_scope::Expectation],
+    ) {
         let mut channels: Vec<&Channel> =
             self.shown_channels(all, shown).collect();
         if channels.is_empty() {
             channels = self.channels.iter().map(|&index| &all[index]).collect();
         }
+        let mut extra = Vec::new();
+        for expectation in expectations {
+            let matches = channels
+                .iter()
+                .any(|channel| channel.name == expectation.trace);
+            if !matches {
+                continue;
+            }
+            match expectation.region {
+                kitest_scope::Region::Band { low, high, .. } => {
+                    extra.push(low);
+                    extra.push(high);
+                }
+                kitest_scope::Region::Ceiling { limit, .. }
+                | kitest_scope::Region::Floor { limit, .. } => {
+                    extra.push(limit);
+                }
+                _ => {}
+            }
+        }
         let values = channels
             .into_iter()
-            .flat_map(|channel| channel.y.iter().copied());
+            .flat_map(|channel| channel.y.iter().copied())
+            .chain(extra);
         self.y = Window::fit_values(values, Y_MARGIN, Y_GRID_LINES);
     }
 
@@ -350,6 +382,83 @@ impl Pane {
                         );
                         continue;
                     }
+                    kitest_scope::Region::Ceiling {
+                        start,
+                        end,
+                        limit: y_limit,
+                    }
+                    | kitest_scope::Region::Floor {
+                        start,
+                        end,
+                        limit: y_limit,
+                    } => {
+                        let is_ceiling = matches!(
+                            expectation.region,
+                            kitest_scope::Region::Ceiling { .. }
+                        );
+                        let (band_lo, band_hi, label, anchor) = if is_ceiling {
+                            (
+                                y_limit,
+                                *self.y.range().end(),
+                                "max limit",
+                                Align2::LEFT_BOTTOM,
+                            )
+                        } else {
+                            (
+                                *self.y.range().start(),
+                                y_limit,
+                                "min limit",
+                                Align2::LEFT_TOP,
+                            )
+                        };
+                        let fill = if expectation.passed {
+                            egui::Color32::from_rgb(220, 75, 75)
+                                .gamma_multiply(0.10)
+                        } else {
+                            egui::Color32::RED.gamma_multiply(0.24)
+                        };
+                        if band_hi > band_lo {
+                            plot_ui.polygon(
+                                Polygon::new(
+                                    "",
+                                    PlotPoints::new(vec![
+                                        [start, band_lo],
+                                        [end, band_lo],
+                                        [end, band_hi],
+                                        [start, band_hi],
+                                    ]),
+                                )
+                                .stroke(Stroke::NONE)
+                                .fill_color(fill),
+                            );
+                        }
+                        plot_ui.line(
+                            Line::new(
+                                "",
+                                PlotPoints::new(vec![
+                                    [start, y_limit],
+                                    [end, y_limit],
+                                ]),
+                            )
+                            .color(tint)
+                            .style(if expectation.passed {
+                                LineStyle::dashed_dense()
+                            } else {
+                                LineStyle::Solid
+                            })
+                            .width(2.0),
+                        );
+                        plot_ui.text(
+                            Text::new(
+                                "",
+                                PlotPoint::new(start, y_limit),
+                                label,
+                            )
+                            .color(tint)
+                            .anchor(anchor),
+                        );
+                        continue;
+                    }
                     _ => continue,
                 };
                 plot_ui.polygon(
@@ -578,7 +687,7 @@ impl Pane {
         shared: &Shared<'_>,
         actions: &mut Vec<Action>,
     ) {
-        for &channel in &self.channels {
+        let mut draw_channel_menu = |ui: &mut egui::Ui, channel: usize| {
             ui.menu_button(shared.channels[channel].name.as_str(), |ui| {
                 if self.channels.len() > 1
                     && ui.button("Move to a new pane").clicked()
@@ -599,6 +708,21 @@ impl Pane {
                         });
                         ui.close();
                     }
+                }
+            });
+        };
+        let mut internal = Vec::new();
+        for &channel in &self.channels {
+            if super::is_internal_trace(&shared.channels[channel].name) {
+                internal.push(channel);
+            } else {
+                draw_channel_menu(ui, channel);
+            }
+        }
+        if !internal.is_empty() {
+            ui.menu_button(format!("Internal ({})", internal.len()), |ui| {
+                for channel in internal {
+                    draw_channel_menu(ui, channel);
                 }
             });
         }

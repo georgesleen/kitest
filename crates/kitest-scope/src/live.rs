@@ -57,9 +57,14 @@ impl Drop for Socket {
     }
 }
 
-/// Opens `path` in the live window or atomically acquires its socket.
-pub fn connect_or_listen(path: &Path) -> std::io::Result<Instance> {
-    connect_or_listen_at(path, &socket_path()?)
+/// Opens `paths` in the live window or atomically acquires its socket.
+pub fn connect_or_listen(paths: &[PathBuf]) -> std::io::Result<Instance> {
+    connect_or_listen_at(paths, &socket_path()?)
+}
+
+#[cfg(test)]
+pub fn connect_or_listen_for_test(socket: &Path) -> std::io::Result<Instance> {
+    connect_or_listen_at(&[], socket)
 }
 
 fn ownership_lock(socket: &Path) -> std::io::Result<File> {
@@ -85,7 +90,7 @@ fn ownership_lock(socket: &Path) -> std::io::Result<File> {
 }
 
 fn connect_or_listen_at(
-    path: &Path,
+    paths: &[PathBuf],
     socket: &Path,
 ) -> std::io::Result<Instance> {
     validate_directory(
@@ -110,13 +115,14 @@ fn connect_or_listen_at(
                 Ok(stream) => {
                     drop(stream);
                     lock.unlock()?;
-                    let path = std::path::absolute(path)?;
-                    let params = serde_json::json!({ "path": path });
-                    return control::call(socket, "open", Some(params))
-                        .map(|_| Instance::Forwarded)
-                        .map_err(|error| {
-                            std::io::Error::other(error.to_string())
-                        });
+                    for path in paths {
+                        let path = std::path::absolute(path)?;
+                        let params = serde_json::json!({ "path": path });
+                        control::call(socket, "open", Some(params)).map_err(
+                            |error| std::io::Error::other(error.to_string()),
+                        )?;
+                    }
+                    return Ok(Instance::Forwarded);
                 }
                 Err(error)
                     if error.kind()
@@ -437,7 +443,8 @@ mod tests {
         let directory = private_directory();
         let path = directory.path().join("scope.sock");
         let owner =
-            connect_or_listen_at(Path::new("capture.json"), &path).unwrap();
+            connect_or_listen_at(&[PathBuf::from("capture.json")], &path)
+                .unwrap();
         std::fs::remove_file(&path).unwrap();
         let replacement = UnixListener::bind(&path).unwrap();
         drop(owner);
@@ -459,7 +466,7 @@ mod tests {
                 std::thread::spawn(move || {
                     barrier.wait();
                     match connect_or_listen_at(
-                        Path::new("capture.json"),
+                        &[PathBuf::from("capture.json")],
                         &socket,
                     )
                     .unwrap()
@@ -520,7 +527,8 @@ mod tests {
         let socket = directory.path().join("scope.sock");
         std::fs::write(&socket, "not a socket").unwrap();
         assert!(
-            connect_or_listen_at(Path::new("capture.json"), &socket).is_err()
+            connect_or_listen_at(&[PathBuf::from("capture.json")], &socket)
+                .is_err()
         );
         assert_eq!(std::fs::read_to_string(&socket).unwrap(), "not a socket");
     }
@@ -531,7 +539,8 @@ mod tests {
         let socket = directory.path().join("scope.sock");
         drop(UnixListener::bind(&socket).unwrap());
         assert!(matches!(
-            connect_or_listen_at(Path::new("capture.json"), &socket).unwrap(),
+            connect_or_listen_at(&[PathBuf::from("capture.json")], &socket)
+                .unwrap(),
             Instance::Owner { .. }
         ));
     }
