@@ -9,11 +9,11 @@ use pyo3_stub_gen::derive::{
 };
 
 use ::kitest::{
-    Ac, AcSupply, Backend, Capture, Check, ComplexPoint, Config, Corner, Data,
-    DcSupply, Design, Frequency, Ltspice, ModelLibrary, Ngspice,
-    OperatingPoint, Outcome, PoleZero, PoleZeroTrace, Power, Probe, Pulse,
-    Rail, RailKind, Response, Signal, Sin, Spectra, Sweep, Tolerance, Tone,
-    Tran, TranSource, Transient, Voltage, VoltageOrigin,
+    Ac, AcSupply, Actuation, Backend, Capture, Check, ComplexPoint, Config,
+    Corner, Data, DcSupply, Design, Frequency, Ltspice, ModelLibrary, Ngspice,
+    OperatingPoint, Outcome, PoleZero, PoleZeroTrace, Position, Positions,
+    Power, Probe, Pulse, Rail, RailKind, Response, Signal, Sin, Spectra, Sweep,
+    Tolerance, Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -48,16 +48,33 @@ impl PyDesign {
 
     /// The SPICE netlist, binding models from the library files at
     /// `libraries` first and the bundled library after them.
-    #[pyo3(signature = (libraries = Vec::new()))]
-    fn netlist(&self, libraries: Vec<String>) -> PyResult<PyNetlist> {
+    ///
+    /// `positions` sets buttons, switches and jumpers by reference, each to
+    /// a position such as `"closed"` or `"1-2"`, or to an `Actuation`.
+    /// Others keep the default position of their symbol.
+    #[pyo3(signature = (libraries = Vec::new(), positions = None))]
+    fn netlist(
+        &self,
+        libraries: Vec<String>,
+        positions: Option<BTreeMap<String, ActuationArg>>,
+    ) -> PyResult<PyNetlist> {
         let mut loaded = libraries
             .iter()
             .map(|path| ModelLibrary::load(Path::new(path)))
             .collect::<Result<Vec<_>, _>>()
             .map_err(raise::<ModelError>)?;
         loaded.push(ModelLibrary::bundled());
-        let netlist =
-            self.inner.netlist(&loaded).map_err(raise::<NetlistError>)?;
+        let positions = positions
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(reference, actuation)| {
+                Ok((reference, actuation.into_inner()?))
+            })
+            .collect::<PyResult<Positions>>()?;
+        let netlist = self
+            .inner
+            .netlist_with_positions(&loaded, &positions)
+            .map_err(raise::<NetlistError>)?;
         Ok(PyNetlist {
             text: netlist.text,
             defaulted: netlist.defaulted,
@@ -84,6 +101,68 @@ impl PyDesign {
             self.inner.power(&supplies).map_err(raise::<SupplyError>)?;
         Ok(PyPower { inner })
     }
+}
+
+/// A button, switch or jumper position over time, from time zero.
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Actuation", from_py_object)]
+#[derive(Clone)]
+struct PyActuation {
+    inner: Actuation,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyActuation {
+    /// Held at `position`, such as `"open"`, `"closed"` or `"1-2 3-4"`.
+    #[new]
+    fn new(position: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: Actuation::fixed(parse_position(position)?),
+        })
+    }
+
+    /// A button released at time zero and pressed at `at` seconds.
+    #[staticmethod]
+    fn press(at: f64) -> Self {
+        Self {
+            inner: Actuation::press(at),
+        }
+    }
+
+    /// This actuation, then a change to `position` at `at` seconds, after
+    /// the change before it.
+    fn then(&self, at: f64, position: &str) -> PyResult<Self> {
+        Ok(Self {
+            inner: self.inner.clone().then(at, parse_position(position)?),
+        })
+    }
+}
+
+/// A position as a test writes it: its text, or an `Actuation`.
+#[derive(FromPyObject)]
+enum ActuationArg {
+    Position(String),
+    Actuation(PyActuation),
+}
+
+pyo3_stub_gen::impl_stub_type!(ActuationArg = String | PyActuation);
+
+impl ActuationArg {
+    fn into_inner(self) -> PyResult<Actuation> {
+        match self {
+            Self::Position(text) => {
+                Ok(Actuation::fixed(parse_position(&text)?))
+            }
+            Self::Actuation(actuation) => Ok(actuation.inner),
+        }
+    }
+}
+
+fn parse_position(text: &str) -> PyResult<Position> {
+    text.parse().map_err(|error: ::kitest::PositionError| {
+        pyo3::exceptions::PyValueError::new_err(error.to_string())
+    })
 }
 
 #[gen_stub_pyclass]
@@ -1432,6 +1511,7 @@ fn _kitest(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyReport>()?;
     m.add_class::<PyOutcome>()?;
     m.add_class::<PyDesign>()?;
+    m.add_class::<PyActuation>()?;
     m.add_class::<PyNetlist>()?;
     m.add_class::<PyProbe>()?;
     m.add_class::<PyConfig>()?;

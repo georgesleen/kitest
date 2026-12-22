@@ -1,5 +1,6 @@
 //! Reading KiCad schematics through `kicad-cli` and the schematic files.
 
+mod actuator;
 mod design;
 mod element;
 mod netlist;
@@ -16,6 +17,7 @@ mod xml;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub use actuator::{Actuation, Position, PositionError, Positions};
 pub use design::{
     Component, Design, LibraryId, LibraryPart, LibraryPin, Net, Node, PinKind,
 };

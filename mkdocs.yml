@@ -48,6 +48,7 @@ nav:
       - Writing Expect fields: guide/expect.md
       - kitest.toml: guide/config.md
       - Models: guide/models.md
+      - Buttons, switches and jumpers: guide/actuators.md
       - The kitest command: guide/cli.md
   - Reference:
       - Python API: reference/python.md

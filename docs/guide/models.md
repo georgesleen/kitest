@@ -7,6 +7,10 @@ the model of each part in this order, and uses the first that applies:
 2. The part's Value, for a resistor, a capacitor or an inductor.
 3. A model library entry that covers the part's Value.
 4. A default model for the part's `Sim.Device`.
+5. For a part with none of these, a built-in by its reference: a connector
+   or mechanical part is left open, a net tie joins its nets, and a button,
+   switch or jumper is an [actuator](actuators.md) whose position a test
+   sets.
 
 kitest leaves out a part that is excluded from simulation or marked DNP.
 
@@ -154,9 +158,15 @@ example with the Value of `Q1` set to `MYNPN` and no project library:
 ```
 
 A part with no `Sim.Library`, no `Sim.Device`, and no library entry for
-its Value stops kitest (except unmodeled connectors and mechanical symbols
-such as `J*`, `TP*`, `H*`, `MH*`, and `FID*`, which are treated as open
-ports so you can still inject stimulus onto their nets):
+its Value stops kitest, unless its reference makes it a built-in:
+
+- Connectors and mechanical symbols (`J*`, `TP*`, `H*`, `MH*`, `FID*`) are
+  open ports, so a test can still drive their nets.
+- Net ties (`NT*`) join their nets through 0.1 mΩ.
+- Buttons, switches and jumpers (`SW*`, `JP*`) are
+  [actuators](actuators.md).
+
+Any other such part stops kitest:
 
 ```text
 $ kitest

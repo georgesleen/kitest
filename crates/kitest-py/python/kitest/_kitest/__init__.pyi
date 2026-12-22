@@ -7,6 +7,7 @@ import typing
 __all__ = [
     "Ac",
     "AcSupply",
+    "Actuation",
     "Capture",
     "Check",
     "CheckError",
@@ -59,6 +60,26 @@ class AcSupply:
     def __new__(cls, node: builtins.str) -> AcSupply: ...
     def bias(self, bias: builtins.float) -> AcSupply: ...
     def magnitude(self, magnitude: builtins.float) -> AcSupply: ...
+
+@typing.final
+class Actuation:
+    r"""
+    A button, switch or jumper position over time, from time zero.
+    """
+    def __new__(cls, position: builtins.str) -> Actuation:
+        r"""
+        Held at `position`, such as `"open"`, `"closed"` or `"1-2 3-4"`.
+        """
+    @staticmethod
+    def press(at: builtins.float) -> Actuation:
+        r"""
+        A button released at time zero and pressed at `at` seconds.
+        """
+    def then(self, at: builtins.float, position: builtins.str) -> Actuation:
+        r"""
+        This actuation, then a change to `position` at `at` seconds, after
+        the change before it.
+        """
 
 @typing.final
 class Capture:
@@ -146,10 +167,14 @@ class Design:
         r"""
         Net names created by power symbols, sorted.
         """
-    def netlist(self, libraries: typing.Sequence[builtins.str] = []) -> Netlist:
+    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None) -> Netlist:
         r"""
         The SPICE netlist, binding models from the library files at
         `libraries` first and the bundled library after them.
+        
+        `positions` sets buttons, switches and jumpers by reference, each to
+        a position such as `"closed"` or `"1-2"`, or to an `Actuation`.
+        Others keep the default position of their symbol.
         """
     def probes(self) -> builtins.list[Probe]:
         r"""

@@ -2,9 +2,10 @@
 
 use std::borrow::Cow;
 
-use super::Design;
+use super::actuator::Positions;
 use super::element::element;
 use super::node::node_names;
+use super::{Component, Design};
 use crate::ModelLibrary;
 
 /// First line of every netlist, which ngspice reads as the title.
@@ -32,13 +33,24 @@ pub struct Transistor {
 }
 
 impl Design {
-    /// The design as a SPICE netlist body, with models bound.
+    /// The design as a SPICE netlist body, with models bound and every
+    /// actuator in its default position.
     ///
     /// `libraries` are searched in order for each part's Value, so a
     /// project library listed before the bundled one takes precedence.
     pub fn netlist(
         &self,
         libraries: &[ModelLibrary],
+    ) -> Result<Netlist, NetlistError> {
+        self.netlist_with_positions(libraries, &Positions::new())
+    }
+
+    /// The design as a SPICE netlist body, as [`Design::netlist`] writes it,
+    /// with the actuators that `positions` names set as it says.
+    pub fn netlist_with_positions(
+        &self,
+        libraries: &[ModelLibrary],
+        positions: &Positions,
     ) -> Result<Netlist, NetlistError> {
         let nodes = node_names(&self.nets)?;
         let mut lines = vec![TITLE.to_owned()];
@@ -47,17 +59,25 @@ impl Design {
         let mut transistors = Vec::new();
         let mut errors = Vec::new();
 
-        let simulated = self
+        let simulated: Vec<&Component> = self
             .components
             .iter()
-            .filter(|component| !component.excluded_from_sim && !component.dnp);
+            .filter(|component| !component.excluded_from_sim && !component.dnp)
+            .collect();
+        let simulated_references: Vec<&str> = simulated
+            .iter()
+            .map(|component| component.reference.as_str())
+            .collect();
         for component in simulated {
             let resolved = self
                 .part(component)
                 .ok_or_else(|| NetlistError::MissingPart {
                     reference: component.reference.clone(),
                 })
-                .and_then(|part| element(component, part, libraries, &nodes));
+                .and_then(|part| {
+                    let actuation = positions.get(&component.reference);
+                    element(component, part, libraries, &nodes, actuation)
+                });
             let Some(element) = (match resolved {
                 Ok(element) => element,
                 Err(error) => {
@@ -80,6 +100,16 @@ impl Design {
                 cards.push(card);
             }
         }
+        errors.extend(
+            positions
+                .keys()
+                .filter(|reference| {
+                    !simulated_references.contains(&reference.as_str())
+                })
+                .map(|reference| NetlistError::NotAnActuator {
+                    reference: reference.clone(),
+                }),
+        );
         if !errors.is_empty() {
             return Err(NetlistError::Parts(errors));
         }
@@ -236,6 +266,25 @@ pub enum NetlistError {
     )]
     MissingPart { reference: String },
 
+    #[error(
+        "{reference} is not a part whose position a test sets: positions \
+         apply to a simulated SW or JP part with no model"
+    )]
+    NotAnActuator { reference: String },
+
+    #[error("{reference} has no pin {pin} to join; its pins are {pins}")]
+    ActuatorPin {
+        reference: String,
+        pin: String,
+        pins: String,
+    },
+
+    #[error(
+        "{reference} changes position at {at} s; each change must come after \
+         time zero and after the change before it"
+    )]
+    ActuationTime { reference: String, at: f64 },
+
     #[error("{}", parts_message(.0))]
     Parts(Vec<NetlistError>),
 }
@@ -259,6 +308,7 @@ mod tests {
         Component, LibraryId, LibraryPart, LibraryPin, Net, PinKind,
     };
     use super::*;
+    use crate::{Actuation, Position};
 
     const EBC: &[(&str, &str)] = &[("1", "E"), ("2", "B"), ("3", "C")];
     const TWO_PINS: &[(&str, &str)] = &[("1", ""), ("2", "")];
@@ -322,6 +372,7 @@ mod tests {
                 (id("R"), part(TWO_PINS)),
                 (id("Q"), part(EBC)),
                 (id("J"), part(TWO_PINS)),
+                (id("SW_Push"), part(TWO_PINS)),
             ]),
             nets: names
                 .into_iter()
@@ -409,5 +460,51 @@ mod tests {
             message.contains("U1") && message.contains("U2"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn positions_set_a_switch_and_leave_others_at_default() {
+        let design = design(vec![
+            component("SW1", "SW_Push", "SW_Push", &["a", "0"]),
+            component("SW2", "SW_Push", "SW_Push", &["b", "0"]),
+        ]);
+        let positions = Positions::from([(
+            "SW1".to_owned(),
+            Actuation::fixed(Position::Closed),
+        )]);
+        let netlist = design
+            .netlist_with_positions(&[], &positions)
+            .expect("builds");
+        assert_eq!(
+            element_lines(&netlist),
+            ["RSW1_1_2 a 0 1e-3", "RSW2_1_2 b 0 1e9"]
+        );
+    }
+
+    #[test]
+    fn positions_for_a_part_that_is_not_a_simulated_switch_are_rejected() {
+        let mut unplaced = component("SW2", "SW_Push", "SW_Push", &["b", "0"]);
+        unplaced.dnp = true;
+        let design =
+            design(vec![component("R1", "1k", "R", &["a", "0"]), unplaced]);
+        let closed = || Actuation::fixed(Position::Closed);
+        let positions = Positions::from([
+            ("R1".to_owned(), closed()),
+            ("SW2".to_owned(), closed()),
+            ("SW9".to_owned(), closed()),
+        ]);
+        let Err(NetlistError::Parts(errors)) =
+            design.netlist_with_positions(&[], &positions)
+        else {
+            panic!("positions accepted");
+        };
+        let rejected: Vec<&str> = errors
+            .iter()
+            .map(|error| match error {
+                NetlistError::NotAnActuator { reference } => reference.as_str(),
+                other => panic!("unexpected {other}"),
+            })
+            .collect();
+        assert_eq!(rejected, ["R1", "SW2", "SW9"]);
     }
 }

@@ -3,12 +3,13 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
+use super::actuator::{self, Actuation};
 use super::netlist::{NetlistError, Transistor};
 use super::pins::pin_roles;
 use super::value::{self, Unit};
 use super::{Component, LibraryPart};
 use crate::models::definitions;
-use crate::{ModelKind, ModelLibrary};
+use crate::{ModelEntry, ModelKind, ModelLibrary};
 
 /// The field naming a part's device type, such as `NPN` or `R`.
 const SIM_DEVICE: &str = "Sim.Device";
@@ -39,26 +40,79 @@ pub(crate) struct Element<'a> {
     pub(crate) transistor: Option<Transistor>,
 }
 
-/// `component` as a SPICE element, with nets named by `nodes`, or `None` if it
-/// is an unmodeled mechanical or connector boundary part left open.
+/// How kitest simulates a part.
+enum Binding<'c, 'a> {
+    /// The model in the file its `Sim.Library` names.
+    OwnModel {
+        path: &'c str,
+    },
+    Passive(Passive),
+    Library(&'a ModelEntry),
+    /// A connector or mechanical part, left open.
+    OpenBoundary,
+    NetTie,
+    Actuator,
+    /// The default model for its `Sim.Device`, which it may lack.
+    Default,
+}
+
+/// How `component` is simulated, given the model `libraries`.
+fn binding<'c, 'a>(
+    component: &'c Component,
+    part: &'c LibraryPart,
+    libraries: &'a [ModelLibrary],
+    sim_device: Option<&str>,
+) -> Binding<'c, 'a> {
+    if let Some(path) = sim_field(component, part, SIM_LIBRARY) {
+        return Binding::OwnModel { path };
+    }
+    if let Some(passive) = Passive::of(component, sim_device) {
+        return Binding::Passive(passive);
+    }
+    if let Some(entry) = libraries
+        .iter()
+        .find_map(|library| library.find(&component.value))
+    {
+        return Binding::Library(entry);
+    }
+    if sim_device.is_some() || part.fields.contains_key(SIM_DEVICE) {
+        Binding::Default
+    } else if is_open_boundary(component) {
+        Binding::OpenBoundary
+    } else if is_net_tie(component) {
+        Binding::NetTie
+    } else if actuator::is_actuator(component) {
+        Binding::Actuator
+    } else {
+        Binding::Default
+    }
+}
+
+/// `component` as a SPICE element, with nets named by `nodes` and an
+/// actuator set by `actuation`, or `None` if it is an unmodeled mechanical
+/// or connector boundary part left open.
 pub(crate) fn element<'a>(
     component: &Component,
     part: &LibraryPart,
     libraries: &'a [ModelLibrary],
     nodes: &BTreeMap<&str, Cow<'_, str>>,
+    actuation: Option<&Actuation>,
 ) -> Result<Option<Element<'a>>, NetlistError> {
     let sim_device = component.fields.get(SIM_DEVICE).map(String::as_str);
-    if let Some(own) = own_model(component, part, sim_device, nodes) {
-        return own.map(Some);
+    let binding = binding(component, part, libraries, sim_device);
+    if actuation.is_some() && !matches!(binding, Binding::Actuator) {
+        return Err(NetlistError::NotAnActuator {
+            reference: component.reference.clone(),
+        });
     }
-    if let Some(passive) = Passive::of(component, sim_device) {
-        return passive.element(component, part, nodes).map(Some);
-    }
-    let entry = libraries
-        .iter()
-        .find_map(|library| library.find(&component.value));
-    match entry {
-        Some(entry) => modelled(
+    match binding {
+        Binding::OwnModel { path } => {
+            own_model(component, part, path, sim_device, nodes).map(Some)
+        }
+        Binding::Passive(passive) => {
+            passive.element(component, part, nodes).map(Some)
+        }
+        Binding::Library(entry) => modelled(
             component,
             part,
             &entry.kind,
@@ -67,25 +121,34 @@ pub(crate) fn element<'a>(
             nodes,
         )
         .map(Some),
-        None if sim_device.is_none()
-            && !part.fields.contains_key(SIM_DEVICE)
-            && is_open_boundary(component) =>
-        {
-            Ok(None)
+        Binding::OpenBoundary => Ok(None),
+        Binding::NetTie => net_tie(component, part, nodes),
+        Binding::Actuator => {
+            actuator::element(component, part, nodes, actuation)
         }
-        None if sim_device.is_none()
-            && !part.fields.contains_key(SIM_DEVICE)
-            && is_net_tie(component) =>
-        {
-            net_tie(component, part, nodes)
+        Binding::Default => {
+            defaulted(component, part, sim_device, nodes).map(Some)
         }
-        None => defaulted(component, part, sim_device, nodes).map(Some),
     }
+}
+
+/// The non-blank field `name` of `component`, or else of its symbol.
+fn sim_field<'c>(
+    component: &'c Component,
+    part: &'c LibraryPart,
+    name: &str,
+) -> Option<&'c str> {
+    component
+        .fields
+        .get(name)
+        .or_else(|| part.fields.get(name))
+        .map(String::as_str)
+        .filter(|text| !text.trim().is_empty())
 }
 
 /// Alphabetic prefix of `component`'s reference designator (e.g. `"NT"` for
 /// `"NT1"`).
-fn reference_prefix(component: &Component) -> &str {
+pub(super) fn reference_prefix(component: &Component) -> &str {
     component
         .reference
         .split(|character: char| !character.is_ascii_alphabetic())
@@ -146,73 +209,63 @@ fn net_tie<'a>(
     }))
 }
 
-/// `component` bound to the model its `Sim.Library` file defines, as KiCad's
-/// own simulator would bind it, or `None` if it names no file.
+/// `component` bound to the model that the `Sim.Library` file at `path`
+/// defines, as KiCad's own simulator would bind it.
 fn own_model<'a>(
     component: &Component,
     part: &LibraryPart,
+    path: &str,
     sim_device: Option<&str>,
     nodes: &BTreeMap<&str, Cow<'_, str>>,
-) -> Option<Result<Element<'a>, NetlistError>> {
-    let field = |name: &str| {
-        component
-            .fields
-            .get(name)
-            .or_else(|| part.fields.get(name))
-            .map(String::as_str)
-            .filter(|text| !text.trim().is_empty())
-    };
-    let path = field(SIM_LIBRARY)?;
+) -> Result<Element<'a>, NetlistError> {
     let reference = &component.reference;
-    let bound = (|| {
-        let text = std::fs::read_to_string(path).map_err(|error| {
-            NetlistError::ModelFile {
+    let text = std::fs::read_to_string(path).map_err(|error| {
+        NetlistError::ModelFile {
+            reference: reference.clone(),
+            path: path.to_owned(),
+            reason: error.to_string(),
+        }
+    })?;
+    let defined = definitions(&text);
+    let listed = || {
+        let names: Vec<&str> = defined.iter().map(ModelKind::name).collect();
+        if names.is_empty() {
+            "no .model or .subckt".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    let kind = match sim_field(component, part, SIM_NAME) {
+        Some(name) => defined
+            .iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(name))
+            .ok_or_else(|| NetlistError::NotInModelFile {
                 reference: reference.clone(),
+                name: name.to_owned(),
                 path: path.to_owned(),
-                reason: error.to_string(),
-            }
-        })?;
-        let defined = definitions(&text);
-        let listed = || {
-            let names: Vec<&str> =
-                defined.iter().map(ModelKind::name).collect();
-            if names.is_empty() {
-                "no .model or .subckt".to_owned()
-            } else {
-                names.join(", ")
-            }
-        };
-        let kind = match field(SIM_NAME) {
-            Some(name) => defined
-                .iter()
-                .find(|kind| kind.name().eq_ignore_ascii_case(name))
-                .ok_or_else(|| NetlistError::NotInModelFile {
+                defined: listed(),
+            })?,
+        None => match defined.as_slice() {
+            [only] => only,
+            _ => {
+                return Err(NetlistError::NoSimName {
                     reference: reference.clone(),
-                    name: name.to_owned(),
                     path: path.to_owned(),
                     defined: listed(),
-                })?,
-            None => match defined.as_slice() {
-                [only] => only,
-                _ => {
-                    return Err(NetlistError::NoSimName {
-                        reference: reference.clone(),
-                        path: path.to_owned(),
-                        defined: listed(),
-                    });
-                }
-            },
-        };
-        let card = Cow::Owned(format!(".include \"{path}\""));
-        match kind {
-            ModelKind::Subckt { ports, .. } if field(SIM_PINS).is_none() => {
-                let ordered = in_pin_order(component, part, ports);
-                modelled(&ordered, part, kind, card, sim_device, nodes)
+                });
             }
-            _ => modelled(component, part, kind, card, sim_device, nodes),
+        },
+    };
+    let card = Cow::Owned(format!(".include \"{path}\""));
+    match kind {
+        ModelKind::Subckt { ports, .. }
+            if sim_field(component, part, SIM_PINS).is_none() =>
+        {
+            let ordered = in_pin_order(component, part, ports);
+            modelled(&ordered, part, kind, card, sim_device, nodes)
         }
-    })();
-    Some(bound)
+        _ => modelled(component, part, kind, card, sim_device, nodes),
+    }
 }
 
 /// `component` with `Sim.Pins` mapping its pins, in pin-number order, to
@@ -565,7 +618,7 @@ fn element_name(letter: char, reference: &str) -> String {
 }
 
 /// The SPICE node on pin `pin` of `component`.
-fn node<'n>(
+pub(super) fn node<'n>(
     component: &Component,
     pin: &str,
     nodes: &'n BTreeMap<&str, Cow<'_, str>>,
@@ -652,7 +705,7 @@ mod tests {
         part: &LibraryPart,
         libraries: &'a [ModelLibrary],
     ) -> Result<Element<'a>, NetlistError> {
-        element(component, part, libraries, &nodes(component))
+        element(component, part, libraries, &nodes(component), None)
             .map(|item| item.expect("expected an element, not an open port"))
     }
 
@@ -915,9 +968,14 @@ mod tests {
         for reference in ["J3", "TP1", "H1", "MH2", "FID1"] {
             let connector =
                 component(reference, "Conn_01x02", &[], &["1", "2"]);
-            let resolved =
-                element(&connector, &part(TWO_PINS), &[], &nodes(&connector))
-                    .expect("open boundary");
+            let resolved = element(
+                &connector,
+                &part(TWO_PINS),
+                &[],
+                &nodes(&connector),
+                None,
+            )
+            .expect("open boundary");
             assert!(resolved.is_none(), "{reference} should be skipped");
         }
         // A J-prefixed JFET with Sim.Device still simulates.
@@ -956,6 +1014,7 @@ mod tests {
             &part(TWO_PINS),
             &[],
             &BTreeMap::from([(shared.as_str(), Cow::Borrowed("gnd"))]),
+            None,
         )
         .expect("same-net tie");
         assert!(same.is_none());

@@ -40,6 +40,8 @@ particular circuit is supposed to do, which only the designer knows.
   bias, each BJT off, saturated or active, and a labelled net at 0 V on a
   collector or drain named as an undriven supply. `kitest --sketch PROBE`
   sketches the waveform an oscillation check ran on, in the terminal.
+- Buttons, switches and jumpers as actuators: a test sets each one's
+  position by reference, held or timed, with no model in the schematic.
 - An oscillation check on a design with a crystal says crystal
   oscillators are not supported yet, instead of a misleading "still
   starting": a Q of 10^4 to 10^6 outruns the longest transient.
@@ -266,6 +268,9 @@ is the default, with higher timing fidelity selected explicitly.
   erase/program and timing support. Command-level transactions do not
   validate memory-bus signal integrity. Give each run isolated writable
   memory state without modifying the supplied image.
+- Buttons, switches and jumpers enter as actuations, the same positions
+  a batch test sets, so a firmware test can press a button at a virtual
+  time. A live session drives the actuator's control node.
 - A behavioural clock source avoids solving the MCU oscillator circuit
   when its electrical behaviour is outside the test's scope.
 
