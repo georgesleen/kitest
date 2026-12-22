@@ -20,11 +20,12 @@ pub use check::{
 pub use config::{CONFIG_FILE, Config, ConfigError};
 pub use directives::{Ac, Sweep, Tran};
 pub use kicad::{
-    Actuation, Component, Corner, Design, KicadError, LibraryId, LibraryPart,
-    LibraryPin, Net, Netlist, NetlistError, Node, PartSettings, PinKind,
-    Position, PositionError, Positions, Power, Probe, ProbeError, ProbeProblem,
-    Rail, RailKind, SupplyError, SupplyProblem, Temperatures, Transistor,
-    VoltageOrigin, export_design, export_netlist,
+    Actuation, Component, Corner, Design, Fault, FaultError, Faults,
+    KicadError, LibraryId, LibraryPart, LibraryPin, Net, Netlist, NetlistError,
+    Node, PartSettings, PinGroups, PinKind, Position, PositionError, Positions,
+    Power, Probe, ProbeError, ProbeProblem, Rail, RailKind, SupplyError,
+    SupplyProblem, Temperatures, Transistor, VoltageOrigin, export_design,
+    export_netlist,
 };
 pub use kitest_scope::{
     AcTrace, Capture, ComplexPoint, Data, Expectation as ScopeExpectation,

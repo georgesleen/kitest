@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::actuator;
+use super::fault::{self, Fault};
 use super::netlist::{NetlistError, PartSettings, Transistor};
 use super::pins::pin_roles;
 use super::thermistor;
@@ -99,8 +100,8 @@ fn binding<'c, 'a>(
 }
 
 /// `component` as a SPICE element, with nets named by `nodes` and set as
-/// `settings` says, or `None` if it is an unmodeled mechanical or connector
-/// boundary part left open.
+/// `settings` says, or `None` if nothing of it is simulated, such as an
+/// unmodeled connector left open.
 pub(crate) fn element<'a>(
     component: &Component,
     part: &LibraryPart,
@@ -123,7 +124,7 @@ pub(crate) fn element<'a>(
             reference: reference.clone(),
         });
     }
-    match binding {
+    let intact = || match binding {
         Binding::OwnModel { path } => {
             own_model(component, part, path, sim_device, nodes).map(Some)
         }
@@ -150,6 +151,22 @@ pub(crate) fn element<'a>(
         }
         Binding::Default => {
             defaulted(component, part, sim_device, nodes).map(Some)
+        }
+    };
+    let replaced = |joined| {
+        if actuation.is_some() || temperature.is_some() {
+            return Err(NetlistError::FaultConflict {
+                reference: reference.clone(),
+            });
+        }
+        fault::replacement(component, part, nodes, joined)
+    };
+    match settings.faults.get(reference) {
+        None => intact(),
+        Some(Fault::Open) => replaced(false),
+        Some(Fault::Short) => replaced(true),
+        Some(Fault::Bridge(groups)) => {
+            fault::bridged(component, part, nodes, groups, intact()?)
         }
     }
 }

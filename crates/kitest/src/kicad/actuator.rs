@@ -5,16 +5,13 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use super::element::{Element, node, reference_prefix};
+use super::element::{Element, reference_prefix};
 use super::netlist::NetlistError;
+use super::terminals::{OFF_OHMS, ON_OHMS, Pair, PinGroups, Terminals};
 use super::{Component, LibraryPart};
 
 /// Reference prefixes of the parts kitest sets as actuators.
 const PREFIXES: &[&str] = &["SW", "JP"];
-/// Resistance between two joined pins, in ohms.
-const ON_OHMS: f64 = 1e-3;
-/// Resistance between two pins that are apart, in ohms.
-const OFF_OHMS: f64 = 1e9;
 /// Time a timed change takes to complete, in seconds.
 const EDGE_SECONDS: f64 = 1e-9;
 /// Control voltage of a timed switch while joined; it is 0 V while apart.
@@ -34,7 +31,7 @@ pub enum Position {
     /// All pins are joined.
     Closed,
     /// The pins of each group are joined; the groups stay apart.
-    Joined(Vec<Vec<String>>),
+    Joined(PinGroups),
 }
 
 /// A text that does not name a [`Position`].
@@ -53,10 +50,6 @@ impl FromStr for Position {
 
     /// Reads `open`, `closed`, or groups such as `1-2 3-4`, in any case.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let error = |reason| PositionError {
-            text: text.to_owned(),
-            reason,
-        };
         let trimmed = text.trim();
         if trimmed.eq_ignore_ascii_case("open") {
             return Ok(Self::Open);
@@ -64,26 +57,12 @@ impl FromStr for Position {
         if trimmed.eq_ignore_ascii_case("closed") {
             return Ok(Self::Closed);
         }
-        let groups: Vec<Vec<String>> = trimmed
-            .split(|c: char| c == ',' || c.is_whitespace())
-            .filter(|group| !group.is_empty())
-            .map(|group| group.split('-').map(str::to_owned).collect())
-            .collect();
-        if groups.is_empty() {
-            return Err(error("it names no pins"));
-        }
-        if groups
-            .iter()
-            .any(|group| group.len() < 2 || group.iter().any(String::is_empty))
-        {
-            return Err(error("each group joins two or more pins"));
-        }
-        let mut pins: Vec<&String> = groups.iter().flatten().collect();
-        pins.sort_unstable();
-        if pins.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(error("it names a pin more than once"));
-        }
-        Ok(Self::Joined(groups))
+        PinGroups::parse(trimmed)
+            .map(Self::Joined)
+            .map_err(|reason| PositionError {
+                text: text.to_owned(),
+                reason,
+            })
     }
 }
 
@@ -92,11 +71,7 @@ impl fmt::Display for Position {
         match self {
             Self::Open => f.write_str("open"),
             Self::Closed => f.write_str("closed"),
-            Self::Joined(groups) => {
-                let groups: Vec<String> =
-                    groups.iter().map(|group| group.join("-")).collect();
-                f.write_str(&groups.join(" "))
-            }
+            Self::Joined(groups) => groups.fmt(f),
         }
     }
 }
@@ -112,41 +87,26 @@ impl Position {
         };
         let pins: String =
             after.chars().take_while(char::is_ascii_digit).collect();
-        if pins.len() < 2 {
-            Self::Closed
-        } else {
-            Self::Joined(vec![pins.chars().map(String::from).collect()])
-        }
+        let pins: Vec<String> = pins.chars().map(String::from).collect();
+        PinGroups::parse(&pins.join("-")).map_or(Self::Closed, Self::Joined)
     }
 
     /// The pin numbers this position names.
     fn pins(&self) -> impl Iterator<Item = &str> {
-        let groups: &[Vec<String>] = match self {
-            Self::Joined(groups) => groups,
-            Self::Open | Self::Closed => &[],
-        };
-        groups.iter().flatten().map(String::as_str)
+        match self {
+            Self::Joined(groups) => Some(groups.pins()),
+            Self::Open | Self::Closed => None,
+        }
+        .into_iter()
+        .flatten()
     }
 
-    /// True if this position joins `first` and `second`, where `node_of`
-    /// gives the node of each pin, so stacked pins count as one.
-    fn joins(
-        &self,
-        first: &str,
-        second: &str,
-        node_of: &BTreeMap<&str, &str>,
-    ) -> bool {
+    /// True if this position joins the two terminals of `pair`.
+    fn joins(&self, pair: &Pair<'_>, terminals: &Terminals<'_>) -> bool {
         match self {
             Self::Open => false,
             Self::Closed => true,
-            Self::Joined(groups) => groups.iter().any(|group| {
-                let on = |target: &str| {
-                    group.iter().any(|pin| {
-                        node_of.get(pin.as_str()).copied() == Some(target)
-                    })
-                };
-                on(first) && on(second)
-            }),
+            Self::Joined(groups) => groups.joins(pair, terminals),
         }
     }
 }
@@ -205,7 +165,7 @@ pub(crate) fn is_actuator(component: &Component) -> bool {
         .any(|actuator| prefix.eq_ignore_ascii_case(actuator))
 }
 
-/// `component` as one switch between each pair of its pin nodes, set by
+/// `component` as one switch between each pair of its terminals, set by
 /// `actuation`, or by its symbol's default position without one.
 ///
 /// Returns `None` if all its pins are on one node.
@@ -218,31 +178,27 @@ pub(crate) fn element<'a>(
     let actuation = actuation.cloned().unwrap_or_else(|| {
         Actuation::fixed(Position::default_for(&component.library.part))
     });
-    let node_of: BTreeMap<&str, &str> = part
-        .pins
-        .iter()
-        .map(|pin| {
-            Ok((pin.number.as_str(), node(component, &pin.number, nodes)?))
-        })
-        .collect::<Result<_, NetlistError>>()?;
-    check(component, &actuation, &node_of)?;
+    let terminals = Terminals::of(component, part, nodes)?;
+    terminals.check(actuation.positions().flat_map(Position::pins))?;
+    check_times(component, &actuation)?;
 
     let mut lines = Vec::new();
     let mut timed = false;
-    for [(first_pin, first), (second_pin, second)] in terminal_pairs(&node_of) {
+    for pair in terminals.pairs() {
         let states: Vec<bool> = actuation
             .positions()
-            .map(|position| position.joins(first, second, &node_of))
+            .map(|position| position.joins(&pair, &terminals))
             .collect();
-        let name = format!("{}_{first_pin}_{second_pin}", component.reference);
         if states.iter().all(|&state| state == states[0]) {
-            let ohms = if states[0] { ON_OHMS } else { OFF_OHMS };
-            lines.push(format!("R{name} {first} {second} {ohms:e}"));
+            lines.push(pair.resistor(&component.reference, states[0]));
         } else {
             timed = true;
+            let name = pair.name(&component.reference);
             let control = format!("{CONTROL_PREFIX}{name}");
+            let Pair { first, second } = pair;
             lines.push(format!(
-                "S{name} {first} {second} {control} 0 {SWITCH_MODEL}"
+                "S{name} {} {} {control} 0 {SWITCH_MODEL}",
+                first.node, second.node
             ));
             lines.push(format!(
                 "V{control} {control} 0 PWL({})",
@@ -267,56 +223,22 @@ pub(crate) fn element<'a>(
     }))
 }
 
-/// Reject an actuation that names a pin `component` lacks, or whose changes
-/// are not in time order.
-fn check(
+/// Reject an actuation whose changes are not in time order.
+fn check_times(
     component: &Component,
     actuation: &Actuation,
-    node_of: &BTreeMap<&str, &str>,
 ) -> Result<(), NetlistError> {
-    let reference = || component.reference.clone();
-    if let Some(pin) = actuation
-        .positions()
-        .flat_map(Position::pins)
-        .find(|pin| !node_of.contains_key(pin))
-    {
-        return Err(NetlistError::ActuatorPin {
-            reference: reference(),
-            pin: pin.to_owned(),
-            pins: node_of.keys().copied().collect::<Vec<_>>().join(", "),
-        });
-    }
     let mut earliest = 0.0;
     for &(at, _) in &actuation.changes {
         if !at.is_finite() || at <= earliest {
             return Err(NetlistError::ActuationTime {
-                reference: reference(),
+                reference: component.reference.clone(),
                 at,
             });
         }
         earliest = at + EDGE_SECONDS;
     }
     Ok(())
-}
-
-/// Each pair of an actuator's terminals, once, as `(pin, node)` in pin
-/// order, where a terminal is a node and the first pin on it.
-fn terminal_pairs<'n>(
-    node_of: &BTreeMap<&'n str, &'n str>,
-) -> Vec<[(&'n str, &'n str); 2]> {
-    let mut terminals: Vec<(&str, &str)> = Vec::new();
-    for (&pin, &node) in node_of {
-        if terminals.iter().all(|&(_, seen)| seen != node) {
-            terminals.push((pin, node));
-        }
-    }
-    let mut pairs = Vec::new();
-    for (index, &first) in terminals.iter().enumerate() {
-        for &second in &terminals[index + 1..] {
-            pairs.push([first, second]);
-        }
-    }
-    pairs
 }
 
 /// PWL points for the control node of a switch, given its state in each
@@ -398,13 +320,7 @@ mod tests {
         assert_eq!(" closed ".parse(), Ok(Position::Closed));
         let groups: Position = "1-2, 3-4-5".parse().unwrap();
         assert_eq!(groups.to_string(), "1-2 3-4-5");
-    }
-
-    #[test]
-    fn a_position_rejects_lone_repeated_and_missing_pins() {
-        for text in ["", "1", "1-2 2-3", "1--2", "-2"] {
-            assert!(text.parse::<Position>().is_err(), "{text:?} parsed");
-        }
+        assert!("1-2 2-3".parse::<Position>().is_err());
     }
 
     #[test]
@@ -510,7 +426,7 @@ mod tests {
         let bad = Actuation::fixed("1-3".parse().unwrap());
         assert!(matches!(
             lines("SW_Push", TWO, Some(&bad)),
-            Err(NetlistError::ActuatorPin { pin, .. }) if pin == "3"
+            Err(NetlistError::NoSuchPin { pin, .. }) if pin == "3"
         ));
     }
 

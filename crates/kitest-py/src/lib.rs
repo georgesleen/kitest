@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
+use std::fmt::Display;
 use std::path::Path;
+use std::str::FromStr;
 
 use num_complex::Complex64;
 use pyo3::prelude::*;
@@ -10,10 +12,10 @@ use pyo3_stub_gen::derive::{
 
 use ::kitest::{
     Ac, AcSupply, Actuation, Backend, Capture, Check, ComplexPoint, Config,
-    Corner, Data, DcSupply, Design, Frequency, Ltspice, ModelLibrary, Ngspice,
-    OperatingPoint, Outcome, PartSettings, PoleZero, PoleZeroTrace, Position,
-    Positions, Power, Probe, Pulse, Rail, RailKind, Response, Signal, Sin,
-    Spectra, Sweep, Tolerance, Tone, Tran, TranSource, Transient, Voltage,
+    Corner, Data, DcSupply, Design, Faults, Frequency, Ltspice, ModelLibrary,
+    Ngspice, OperatingPoint, Outcome, PartSettings, PoleZero, PoleZeroTrace,
+    Position, Positions, Power, Probe, Pulse, Rail, RailKind, Response, Signal,
+    Sin, Spectra, Sweep, Tolerance, Tone, Tran, TranSource, Transient, Voltage,
     VoltageOrigin,
 };
 
@@ -56,12 +58,16 @@ impl PyDesign {
     ///
     /// `temperatures` sets thermistors by reference, in °C. Others are at
     /// 25 °C.
-    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None))]
+    ///
+    /// `faults` breaks parts by reference: `"open"`, `"short"`, or pins to
+    /// bridge such as `"6-7"`. Others are intact.
+    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None, faults = None))]
     fn netlist(
         &self,
         libraries: Vec<String>,
         positions: Option<BTreeMap<String, ActuationArg>>,
         temperatures: Option<BTreeMap<String, f64>>,
+        faults: Option<BTreeMap<String, String>>,
     ) -> PyResult<PyNetlist> {
         let mut loaded = libraries
             .iter()
@@ -76,9 +82,15 @@ impl PyDesign {
                 Ok((reference, actuation.into_inner()?))
             })
             .collect::<PyResult<Positions>>()?;
+        let faults = faults
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(reference, fault)| Ok((reference, parse(&fault)?)))
+            .collect::<PyResult<Faults>>()?;
         let settings = PartSettings {
             positions,
             temperatures: temperatures.unwrap_or_default(),
+            faults,
         };
         let netlist = self
             .inner
@@ -127,7 +139,7 @@ impl PyActuation {
     #[new]
     fn new(position: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: Actuation::fixed(parse_position(position)?),
+            inner: Actuation::fixed(parse::<Position>(position)?),
         })
     }
 
@@ -143,7 +155,7 @@ impl PyActuation {
     /// the change before it.
     fn then(&self, at: f64, position: &str) -> PyResult<Self> {
         Ok(Self {
-            inner: self.inner.clone().then(at, parse_position(position)?),
+            inner: self.inner.clone().then(at, parse::<Position>(position)?),
         })
     }
 }
@@ -161,15 +173,16 @@ impl ActuationArg {
     fn into_inner(self) -> PyResult<Actuation> {
         match self {
             Self::Position(text) => {
-                Ok(Actuation::fixed(parse_position(&text)?))
+                Ok(Actuation::fixed(parse::<Position>(&text)?))
             }
             Self::Actuation(actuation) => Ok(actuation.inner),
         }
     }
 }
 
-fn parse_position(text: &str) -> PyResult<Position> {
-    text.parse().map_err(|error: ::kitest::PositionError| {
+/// `text` read as a `T`, or a `ValueError` saying why it is not one.
+fn parse<T: FromStr<Err: Display>>(text: &str) -> PyResult<T> {
+    text.parse().map_err(|error: T::Err| {
         pyo3::exceptions::PyValueError::new_err(error.to_string())
     })
 }

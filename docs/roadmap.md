@@ -44,6 +44,7 @@ particular circuit is supposed to do, which only the designer knows.
   position by reference, held or timed, with no model in the schematic.
 - NTC thermistors as test inputs: a test sets each one's temperature by
   reference, from R25 and the B constant on the symbol.
+- Fault injection: a test opens, shorts or bridges a part by reference.
 - An oscillation check on a design with a crystal says crystal
   oscillators are not supported yet, instead of a misleading "still
   starting": a Q of 10^4 to 10^6 outruns the longest transient.

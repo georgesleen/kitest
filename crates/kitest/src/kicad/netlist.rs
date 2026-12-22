@@ -4,6 +4,7 @@ use std::borrow::Cow;
 
 use super::actuator::Positions;
 use super::element::element;
+use super::fault::Faults;
 use super::node::node_names;
 use super::thermistor::Temperatures;
 use super::{Component, Design};
@@ -40,6 +41,8 @@ pub struct PartSettings {
     pub positions: Positions,
     /// Thermistor temperatures in °C; a thermistor left out is at 25 °C.
     pub temperatures: Temperatures,
+    /// Faults; a part left out is intact.
+    pub faults: Faults,
 }
 
 impl Design {
@@ -122,6 +125,11 @@ impl Design {
                 reference: reference.clone(),
             },
         ));
+        errors.extend(settings.faults.keys().filter(absent).map(|reference| {
+            NetlistError::NotSimulated {
+                reference: reference.clone(),
+            }
+        }));
         if !errors.is_empty() {
             return Err(NetlistError::Parts(errors));
         }
@@ -291,11 +299,23 @@ pub enum NetlistError {
     )]
     NotAThermistor { reference: String },
 
+    #[error(
+        "{reference} has no simulated part to fault: it is not in the \
+         schematic, or it is excluded from simulation or not placed"
+    )]
+    NotSimulated { reference: String },
+
+    #[error(
+        "{reference} is open or shorted, so it has no position or \
+         temperature to set"
+    )]
+    FaultConflict { reference: String },
+
     #[error("{reference} cannot be simulated as a thermistor: {reason}")]
     Thermistor { reference: String, reason: String },
 
-    #[error("{reference} has no pin {pin} to join; its pins are {pins}")]
-    ActuatorPin {
+    #[error("{reference} has no pin {pin}; its pins are {pins}")]
+    NoSuchPin {
         reference: String,
         pin: String,
         pins: String,
@@ -330,7 +350,7 @@ mod tests {
         Component, LibraryId, LibraryPart, LibraryPin, Net, PinKind,
     };
     use super::*;
-    use crate::{Actuation, Position, Temperatures};
+    use crate::{Actuation, Fault, Faults, Position, Temperatures};
 
     const EBC: &[(&str, &str)] = &[("1", "E"), ("2", "B"), ("3", "C")];
     const TWO_PINS: &[(&str, &str)] = &[("1", ""), ("2", "")];
@@ -588,5 +608,63 @@ mod tests {
             "{errors:?}"
         );
         assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn a_fault_replaces_or_bridges_a_part() {
+        let design = design(vec![
+            component("R1", "1k", "R", &["a", "b"]),
+            component("R2", "2k", "R", &["b", "0"]),
+        ]);
+        let settings = PartSettings {
+            faults: Faults::from([
+                ("R1".to_owned(), Fault::Open),
+                ("R2".to_owned(), "1-2".parse().unwrap()),
+            ]),
+            ..PartSettings::default()
+        };
+        let netlist = design.netlist_with(&[], &settings).expect("builds");
+        assert_eq!(
+            element_lines(&netlist),
+            [
+                "RR1_fault_1_2 a b 1e9",
+                "R2 b 0 2e3",
+                "RR2_fault_1_2 b 0 1e-3"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fault_on_a_missing_part_or_with_a_setting_is_rejected() {
+        let design = design(vec![
+            component("TH1", "10k", "NTC", &["a", "0"]),
+            component("SW1", "SW_Push", "SW_Push", &["a", "b"]),
+        ]);
+        let settings = PartSettings {
+            positions: Positions::from([(
+                "SW1".to_owned(),
+                Actuation::fixed(Position::Closed),
+            )]),
+            temperatures: Temperatures::from([("TH1".to_owned(), 85.0)]),
+            faults: Faults::from([
+                ("TH1".to_owned(), Fault::Short),
+                ("SW1".to_owned(), Fault::Open),
+                ("U9".to_owned(), Fault::Open),
+            ]),
+        };
+        let Err(NetlistError::Parts(errors)) =
+            design.netlist_with(&[], &settings)
+        else {
+            panic!("faults accepted");
+        };
+        let found: Vec<String> = errors
+            .iter()
+            .map(|error| match error {
+                NetlistError::FaultConflict { reference }
+                | NetlistError::NotSimulated { reference } => reference.clone(),
+                other => panic!("unexpected {other}"),
+            })
+            .collect();
+        assert_eq!(found, ["TH1", "SW1", "U9"]);
     }
 }

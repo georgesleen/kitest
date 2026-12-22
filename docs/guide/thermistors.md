@@ -48,8 +48,8 @@ let settings = PartSettings {
 let netlist = design.netlist_with(&libraries, &settings)?;
 ```
 
-`PartSettings` also holds actuator positions; see
-[Buttons, switches and jumpers](actuators.md).
+`PartSettings` also holds actuator positions and faults; see
+[Buttons, switches and jumpers](actuators.md) and [Faults](faults.md).
 
 ## Errors
 

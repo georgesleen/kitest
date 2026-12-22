@@ -25,6 +25,8 @@ cargo run -p kitest -- examples/kicad/colpitts
   positions from a test, held or timed.
 - [Thermistors](docs/guide/thermistors.md): set their temperatures from a
   test.
+- [Faults](docs/guide/faults.md): open, short or bridge a part from a
+  test.
 - How a ticket goes from claim to merge: [docs/workflow.md](docs/workflow.md)
 - [Probe Expect fields](docs/expect.md): DC and oscillation checks, tolerances,
   swing and harmonic-distortion limits, and simulation limits.

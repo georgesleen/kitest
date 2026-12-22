@@ -167,7 +167,7 @@ class Design:
         r"""
         Net names created by power symbols, sorted.
         """
-    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> Netlist:
+    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, faults: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> Netlist:
         r"""
         The SPICE netlist, binding models from the library files at
         `libraries` first and the bundled library after them.
@@ -178,6 +178,9 @@ class Design:
         
         `temperatures` sets thermistors by reference, in °C. Others are at
         25 °C.
+        
+        `faults` breaks parts by reference: `"open"`, `"short"`, or pins to
+        bridge such as `"6-7"`. Others are intact.
         """
     def probes(self) -> builtins.list[Probe]:
         r"""
