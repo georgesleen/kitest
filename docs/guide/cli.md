@@ -87,6 +87,19 @@ FAIL COLPITTS_OUT (PRB1, /OUT) at VCC=0 V: no oscillation: 283.2496 µV amplitud
 0 passed, 1 failed
 ```
 
+### A floating node
+
+A node with no DC path to ground has no operating point. ngspice then
+falls back to an estimate that can be wrong, so kitest stops the run and
+names each such node:
+
+```text
+error: the circuit has no DC solution: no DC path to ground from /rc_pwm; drive these nodes from the test, or connect them in the schematic
+```
+
+A sheet tested on its own often shows this on an input that another sheet
+drives. A Python test drives that net with a supply.
+
 ## --show
 
 `--show PROBE` draws, after the report, the waveform that an oscillation

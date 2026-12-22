@@ -9,6 +9,9 @@ use crate::{
     Ac, Backend, DcSupply, OperatingPoint, Spectra, Tran, TranSource, Transient,
 };
 
+/// The start of the ngspice warning that names a node with no DC solution.
+const SINGULAR_WARNING: &str = "singular matrix:  check node ";
+
 pub struct Ngspice {
     binary: String,
 }
@@ -85,11 +88,16 @@ impl Ngspice {
             .output()
             .map_err(|source| spawn_error(&self.binary, source))?;
 
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() {
             return Err(NgspiceError::Exec {
                 code: output.status.code(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+                stderr: stderr.into_owned(),
             });
+        }
+        let floating = singular_nodes(&stderr);
+        if !floating.is_empty() {
+            return Err(NgspiceError::Floating { nodes: floating });
         }
 
         let raw =
@@ -135,8 +143,29 @@ pub enum NgspiceError {
     #[error("ngspice failed ({}):\n{stderr}", exit_reason(*code))]
     Exec { code: Option<i32>, stderr: String },
 
+    #[error(
+        "the circuit has no DC solution: no DC path to ground from {}; drive \
+         these nodes from the test, or connect them in the schematic",
+        nodes.join(", ")
+    )]
+    Floating { nodes: Vec<String> },
+
     #[error("could not parse ngspice rawfile: {0}")]
     Parse(String),
+}
+
+/// Each node ngspice names in a singular-matrix warning, once, in order.
+fn singular_nodes(stderr: &str) -> Vec<String> {
+    let mut nodes: Vec<String> = Vec::new();
+    for line in stderr.lines() {
+        if let Some((_, node)) = line.split_once(SINGULAR_WARNING) {
+            let node = node.trim().to_owned();
+            if !nodes.contains(&node) {
+                nodes.push(node);
+            }
+        }
+    }
+    nodes
 }
 
 fn build_deck(netlist: &str, directive: &str, raw_path: &Path) -> String {
@@ -373,5 +402,15 @@ Values:
         .to_string();
         assert!(message.contains("exit status 1"), "{message}");
         assert!(!message.contains("Some("), "{message}");
+    }
+
+    #[test]
+    fn singular_matrix_warnings_name_each_floating_node_once() {
+        let stderr = "Warning: singular matrix:  check node /a\n\n\
+                      Note: Starting dynamic gmin stepping\n\
+                      Warning: singular matrix:  check node /a\n\
+                      Warning: singular matrix:  check node b\n";
+        assert_eq!(singular_nodes(stderr), ["/a", "b"]);
+        assert!(singular_nodes("Note: Starting source stepping\n").is_empty());
     }
 }

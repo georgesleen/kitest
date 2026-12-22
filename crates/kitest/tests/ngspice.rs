@@ -83,3 +83,15 @@ fn ac_rc_lowpass_cutoff() {
         resp.phase_deg_at(fc).unwrap()
     );
 }
+
+#[test]
+fn a_node_with_no_dc_path_to_ground_is_an_error_naming_it() {
+    let island = "* island\nR1 vin 0 1k\nR2 a b 1k\n";
+    let error = Ngspice::default()
+        .run_op(island, &[DcSupply::new("vin", 1.0)])
+        .unwrap_err();
+    assert!(
+        matches!(&error, kitest::NgspiceError::Floating { nodes } if !nodes.is_empty()),
+        "{error}"
+    );
+}
