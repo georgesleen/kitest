@@ -14,7 +14,9 @@ impl Unit {
     /// The spellings of this unit accepted after a value.
     fn symbols(self) -> &'static [&'static str] {
         match self {
-            Self::Ohm => &["\u{3a9}", "\u{2126}", "ohm", "ohms", "Ohm", "Ohms"],
+            Self::Ohm => {
+                &["R", "\u{3a9}", "\u{2126}", "ohm", "ohms", "Ohm", "Ohms"]
+            }
             Self::Farad => &["F"],
             Self::Henry => &["H"],
             Self::Volt => &["V"],
@@ -167,6 +169,10 @@ mod tests {
         assert!(close(parse("1\u{b5}H", Unit::Henry), 1e-6));
         assert!(close(parse("10k\u{3a9}", Unit::Ohm), 10e3));
         assert!(close(parse("47kohm", Unit::Ohm), 47e3));
+        assert!(close(parse("1mR", Unit::Ohm), 1e-3));
+        assert!(close(parse("4.7mR", Unit::Ohm), 4.7e-3));
+        assert!(close(parse("10kR", Unit::Ohm), 10e3));
+        assert!(close(parse("1MR", Unit::Ohm), 1e6));
         assert!(close(parse("4.7 k", Unit::Ohm), 4.7e3));
         assert!(close(parse(" 100n ", Unit::Farad), 100e-9));
         assert!(close(parse("1e-9", Unit::Farad), 1e-9));
