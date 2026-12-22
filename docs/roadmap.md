@@ -122,8 +122,6 @@ a board, process is the spread of the parts. kitest runs every check at
 each supply corner, and a test sets each thermistor's local temperature.
 The rest follows, in this order:
 
-- A timed thermistor temperature, as the timed press is for an actuator,
-  for thermal ramps in a transient.
 - Ambient temperature corners. A temperature on each analysis and a
   temperature list in `kitest.toml`, beside the supply corners. ngspice's
   `.temp` moves every semiconductor model and resistor coefficient, to the
@@ -384,6 +382,10 @@ the part rather than the connector. Ordered easiest first.
   mechanics as behavioural sources) on an ESC's motor connector, a
   battery, a load, a thermal mass. Plants too complex for SPICE run
   beside ngspice through stepped simulation.
+- A thermal plant that sets a thermistor's temperature from the power a
+  part dissipates, so a test can watch firmware derate a hot FET. A
+  thermal time constant is seconds, so it runs in stepped simulation and
+  not inside one transient.
 - Multi-board projects: a workspace file, like a Cargo workspace, naming
   the boards and mapping connector pins between them, with the cable as
   a model (straight or mirrored, R and L or a transmission line) and a
