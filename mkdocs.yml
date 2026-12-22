@@ -49,6 +49,7 @@ nav:
       - kitest.toml: guide/config.md
       - Models: guide/models.md
       - Buttons, switches and jumpers: guide/actuators.md
+      - Thermistors: guide/thermistors.md
       - The kitest command: guide/cli.md
   - Reference:
       - Python API: reference/python.md

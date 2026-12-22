@@ -23,6 +23,8 @@ cargo run -p kitest -- examples/kicad/colpitts
 - The docs site: <https://georgesleen.com/kitest/>
 - [Buttons, switches and jumpers](docs/guide/actuators.md): set their
   positions from a test, held or timed.
+- [Thermistors](docs/guide/thermistors.md): set their temperatures from a
+  test.
 - How a ticket goes from claim to merge: [docs/workflow.md](docs/workflow.md)
 - [Probe Expect fields](docs/expect.md): DC and oscillation checks, tolerances,
   swing and harmonic-distortion limits, and simulation limits.

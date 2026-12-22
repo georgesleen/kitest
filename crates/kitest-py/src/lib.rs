@@ -11,9 +11,10 @@ use pyo3_stub_gen::derive::{
 use ::kitest::{
     Ac, AcSupply, Actuation, Backend, Capture, Check, ComplexPoint, Config,
     Corner, Data, DcSupply, Design, Frequency, Ltspice, ModelLibrary, Ngspice,
-    OperatingPoint, Outcome, PoleZero, PoleZeroTrace, Position, Positions,
-    Power, Probe, Pulse, Rail, RailKind, Response, Signal, Sin, Spectra, Sweep,
-    Tolerance, Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
+    OperatingPoint, Outcome, PartSettings, PoleZero, PoleZeroTrace, Position,
+    Positions, Power, Probe, Pulse, Rail, RailKind, Response, Signal, Sin,
+    Spectra, Sweep, Tolerance, Tone, Tran, TranSource, Transient, Voltage,
+    VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -52,11 +53,15 @@ impl PyDesign {
     /// `positions` sets buttons, switches and jumpers by reference, each to
     /// a position such as `"closed"` or `"1-2"`, or to an `Actuation`.
     /// Others keep the default position of their symbol.
-    #[pyo3(signature = (libraries = Vec::new(), positions = None))]
+    ///
+    /// `temperatures` sets thermistors by reference, in °C. Others are at
+    /// 25 °C.
+    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None))]
     fn netlist(
         &self,
         libraries: Vec<String>,
         positions: Option<BTreeMap<String, ActuationArg>>,
+        temperatures: Option<BTreeMap<String, f64>>,
     ) -> PyResult<PyNetlist> {
         let mut loaded = libraries
             .iter()
@@ -71,9 +76,13 @@ impl PyDesign {
                 Ok((reference, actuation.into_inner()?))
             })
             .collect::<PyResult<Positions>>()?;
+        let settings = PartSettings {
+            positions,
+            temperatures: temperatures.unwrap_or_default(),
+        };
         let netlist = self
             .inner
-            .netlist_with_positions(&loaded, &positions)
+            .netlist_with(&loaded, &settings)
             .map_err(raise::<NetlistError>)?;
         Ok(PyNetlist {
             text: netlist.text,

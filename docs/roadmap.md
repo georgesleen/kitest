@@ -42,6 +42,8 @@ particular circuit is supposed to do, which only the designer knows.
   sketches the waveform an oscillation check ran on, in the terminal.
 - Buttons, switches and jumpers as actuators: a test sets each one's
   position by reference, held or timed, with no model in the schematic.
+- NTC thermistors as test inputs: a test sets each one's temperature by
+  reference, from R25 and the B constant on the symbol.
 - An oscillation check on a design with a crystal says crystal
   oscillators are not supported yet, instead of a misleading "still
   starting": a Q of 10^4 to 10^6 outruns the longest transient.
@@ -117,13 +119,11 @@ The test should contain the design and the intent, and nothing else.
 
 A board's corners are process, voltage and temperature, as on silicon. On
 a board, process is the spread of the parts. kitest runs every check at
-each supply corner today. The other two follow, in this order:
+each supply corner, and a test sets each thermistor's local temperature.
+The rest follows, in this order:
 
-- A thermistor as a test input, set by reference like an actuator:
-  `temperatures={"TH1": 120}`. A thermistor with no model is a built-in,
-  with its resistance from R25 and B on the symbol. It reports a local
-  temperature, such as a hot FET on a cool board, so it is not an ambient
-  corner. A timed temperature follows the timed press.
+- A timed thermistor temperature, as the timed press is for an actuator,
+  for thermal ramps in a transient.
 - Ambient temperature corners. A temperature on each analysis and a
   temperature list in `kitest.toml`, beside the supply corners. ngspice's
   `.temp` moves every semiconductor model and resistor coefficient, to the

@@ -11,6 +11,7 @@ mod rail;
 mod schematic;
 mod sexpr;
 mod supplies;
+mod thermistor;
 mod value;
 mod xml;
 
@@ -21,11 +22,12 @@ pub use actuator::{Actuation, Position, PositionError, Positions};
 pub use design::{
     Component, Design, LibraryId, LibraryPart, LibraryPin, Net, Node, PinKind,
 };
-pub use netlist::{Netlist, NetlistError, Transistor};
+pub use netlist::{Netlist, NetlistError, PartSettings, Transistor};
 pub(crate) use node::node_name;
 pub use probe::{Probe, ProbeError, ProbeProblem};
 pub(crate) use rail::{is_ground, is_spice_ground};
 use sexpr::SexpError;
+pub use thermistor::Temperatures;
 pub(crate) use value::{Unit, parse as parse_value};
 
 use crate::sim::exit_reason;

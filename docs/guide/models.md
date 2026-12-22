@@ -12,6 +12,9 @@ the model of each part in this order, and uses the first that applies:
    switch or jumper is an [actuator](actuators.md) whose position a test
    sets.
 
+A `TH` part with a `B` field is a [thermistor](thermistors.md) whose
+temperature a test sets, unless it has a `Sim.Library`.
+
 kitest leaves out a part that is excluded from simulation or marked DNP.
 
 ## Sim.Library and Sim.Name

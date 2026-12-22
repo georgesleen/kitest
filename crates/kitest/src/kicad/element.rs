@@ -3,9 +3,10 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use super::actuator::{self, Actuation};
-use super::netlist::{NetlistError, Transistor};
+use super::actuator;
+use super::netlist::{NetlistError, PartSettings, Transistor};
 use super::pins::pin_roles;
+use super::thermistor;
 use super::value::{self, Unit};
 use super::{Component, LibraryPart};
 use crate::models::definitions;
@@ -52,6 +53,10 @@ enum Binding<'c, 'a> {
     OpenBoundary,
     NetTie,
     Actuator,
+    /// A thermistor, with the text of its B field.
+    Thermistor {
+        b: &'c str,
+    },
     /// The default model for its `Sim.Device`, which it may lack.
     Default,
 }
@@ -65,6 +70,11 @@ fn binding<'c, 'a>(
 ) -> Binding<'c, 'a> {
     if let Some(path) = sim_field(component, part, SIM_LIBRARY) {
         return Binding::OwnModel { path };
+    }
+    if thermistor::is_thermistor(component)
+        && let Some(b) = sim_field(component, part, thermistor::B_FIELD)
+    {
+        return Binding::Thermistor { b };
     }
     if let Some(passive) = Passive::of(component, sim_device) {
         return Binding::Passive(passive);
@@ -88,21 +98,29 @@ fn binding<'c, 'a>(
     }
 }
 
-/// `component` as a SPICE element, with nets named by `nodes` and an
-/// actuator set by `actuation`, or `None` if it is an unmodeled mechanical
-/// or connector boundary part left open.
+/// `component` as a SPICE element, with nets named by `nodes` and set as
+/// `settings` says, or `None` if it is an unmodeled mechanical or connector
+/// boundary part left open.
 pub(crate) fn element<'a>(
     component: &Component,
     part: &LibraryPart,
     libraries: &'a [ModelLibrary],
     nodes: &BTreeMap<&str, Cow<'_, str>>,
-    actuation: Option<&Actuation>,
+    settings: &PartSettings,
 ) -> Result<Option<Element<'a>>, NetlistError> {
+    let reference = &component.reference;
     let sim_device = component.fields.get(SIM_DEVICE).map(String::as_str);
     let binding = binding(component, part, libraries, sim_device);
+    let actuation = settings.positions.get(reference);
     if actuation.is_some() && !matches!(binding, Binding::Actuator) {
         return Err(NetlistError::NotAnActuator {
-            reference: component.reference.clone(),
+            reference: reference.clone(),
+        });
+    }
+    let temperature = settings.temperatures.get(reference).copied();
+    if temperature.is_some() && !matches!(binding, Binding::Thermistor { .. }) {
+        return Err(NetlistError::NotAThermistor {
+            reference: reference.clone(),
         });
     }
     match binding {
@@ -125,6 +143,10 @@ pub(crate) fn element<'a>(
         Binding::NetTie => net_tie(component, part, nodes),
         Binding::Actuator => {
             actuator::element(component, part, nodes, actuation)
+        }
+        Binding::Thermistor { b } => {
+            thermistor::element(component, part, nodes, b, temperature)
+                .map(Some)
         }
         Binding::Default => {
             defaulted(component, part, sim_device, nodes).map(Some)
@@ -605,7 +627,7 @@ fn defaulted<'a>(
 }
 
 /// The element name for `reference`, prefixed with `letter` unless it starts so.
-fn element_name(letter: char, reference: &str) -> String {
+pub(super) fn element_name(letter: char, reference: &str) -> String {
     if reference
         .chars()
         .next()
@@ -705,8 +727,14 @@ mod tests {
         part: &LibraryPart,
         libraries: &'a [ModelLibrary],
     ) -> Result<Element<'a>, NetlistError> {
-        element(component, part, libraries, &nodes(component), None)
-            .map(|item| item.expect("expected an element, not an open port"))
+        element(
+            component,
+            part,
+            libraries,
+            &nodes(component),
+            &PartSettings::default(),
+        )
+        .map(|item| item.expect("expected an element, not an open port"))
     }
 
     const TWO_PINS: &[(&str, &str)] = &[("1", ""), ("2", "")];
@@ -973,7 +1001,7 @@ mod tests {
                 &part(TWO_PINS),
                 &[],
                 &nodes(&connector),
-                None,
+                &PartSettings::default(),
             )
             .expect("open boundary");
             assert!(resolved.is_none(), "{reference} should be skipped");
@@ -1014,7 +1042,7 @@ mod tests {
             &part(TWO_PINS),
             &[],
             &BTreeMap::from([(shared.as_str(), Cow::Borrowed("gnd"))]),
-            None,
+            &PartSettings::default(),
         )
         .expect("same-net tie");
         assert!(same.is_none());

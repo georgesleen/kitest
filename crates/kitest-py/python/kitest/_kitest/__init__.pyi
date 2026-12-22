@@ -167,7 +167,7 @@ class Design:
         r"""
         Net names created by power symbols, sorted.
         """
-    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None) -> Netlist:
+    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> Netlist:
         r"""
         The SPICE netlist, binding models from the library files at
         `libraries` first and the bundled library after them.
@@ -175,6 +175,9 @@ class Design:
         `positions` sets buttons, switches and jumpers by reference, each to
         a position such as `"closed"` or `"1-2"`, or to an `Actuation`.
         Others keep the default position of their symbol.
+        
+        `temperatures` sets thermistors by reference, in °C. Others are at
+        25 °C.
         """
     def probes(self) -> builtins.list[Probe]:
         r"""

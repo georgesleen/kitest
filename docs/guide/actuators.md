@@ -70,13 +70,16 @@ transient analysis follows each change. A change completes in 1 ns.
 ## Setting positions in Rust
 
 ```rust
-use kitest::{Actuation, Position, Positions};
+use kitest::{Actuation, PartSettings, Position, Positions};
 
-let positions = Positions::from([
-    ("SW1".to_owned(), Actuation::press(1e-3).then(5e-3, Position::Open)),
-    ("JP1".to_owned(), Actuation::fixed("2-3".parse()?)),
-]);
-let netlist = design.netlist_with_positions(&libraries, &positions)?;
+let settings = PartSettings {
+    positions: Positions::from([
+        ("SW1".to_owned(), Actuation::press(1e-3).then(5e-3, Position::Open)),
+        ("JP1".to_owned(), Actuation::fixed("2-3".parse()?)),
+    ]),
+    ..PartSettings::default()
+};
+let netlist = design.netlist_with(&libraries, &settings)?;
 ```
 
 ## Errors

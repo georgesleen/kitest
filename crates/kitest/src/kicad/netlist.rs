@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use super::actuator::Positions;
 use super::element::element;
 use super::node::node_names;
+use super::thermistor::Temperatures;
 use super::{Component, Design};
 use crate::ModelLibrary;
 
@@ -32,9 +33,18 @@ pub struct Transistor {
     pub nodes: Vec<String>,
 }
 
+/// What a test sets on individual parts, by reference.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PartSettings {
+    /// Actuator positions; an actuator left out keeps its default.
+    pub positions: Positions,
+    /// Thermistor temperatures in °C; a thermistor left out is at 25 °C.
+    pub temperatures: Temperatures,
+}
+
 impl Design {
-    /// The design as a SPICE netlist body, with models bound and every
-    /// actuator in its default position.
+    /// The design as a SPICE netlist body, with models bound, every
+    /// actuator in its default position and every thermistor at 25 °C.
     ///
     /// `libraries` are searched in order for each part's Value, so a
     /// project library listed before the bundled one takes precedence.
@@ -42,15 +52,15 @@ impl Design {
         &self,
         libraries: &[ModelLibrary],
     ) -> Result<Netlist, NetlistError> {
-        self.netlist_with_positions(libraries, &Positions::new())
+        self.netlist_with(libraries, &PartSettings::default())
     }
 
     /// The design as a SPICE netlist body, as [`Design::netlist`] writes it,
-    /// with the actuators that `positions` names set as it says.
-    pub fn netlist_with_positions(
+    /// with the parts that `settings` names set as it says.
+    pub fn netlist_with(
         &self,
         libraries: &[ModelLibrary],
-        positions: &Positions,
+        settings: &PartSettings,
     ) -> Result<Netlist, NetlistError> {
         let nodes = node_names(&self.nets)?;
         let mut lines = vec![TITLE.to_owned()];
@@ -75,8 +85,7 @@ impl Design {
                     reference: component.reference.clone(),
                 })
                 .and_then(|part| {
-                    let actuation = positions.get(&component.reference);
-                    element(component, part, libraries, &nodes, actuation)
+                    element(component, part, libraries, &nodes, settings)
                 });
             let Some(element) = (match resolved {
                 Ok(element) => element,
@@ -100,16 +109,19 @@ impl Design {
                 cards.push(card);
             }
         }
-        errors.extend(
-            positions
-                .keys()
-                .filter(|reference| {
-                    !simulated_references.contains(&reference.as_str())
-                })
-                .map(|reference| NetlistError::NotAnActuator {
-                    reference: reference.clone(),
-                }),
-        );
+        let absent = |reference: &&String| {
+            !simulated_references.contains(&reference.as_str())
+        };
+        errors.extend(settings.positions.keys().filter(absent).map(
+            |reference| NetlistError::NotAnActuator {
+                reference: reference.clone(),
+            },
+        ));
+        errors.extend(settings.temperatures.keys().filter(absent).map(
+            |reference| NetlistError::NotAThermistor {
+                reference: reference.clone(),
+            },
+        ));
         if !errors.is_empty() {
             return Err(NetlistError::Parts(errors));
         }
@@ -272,6 +284,16 @@ pub enum NetlistError {
     )]
     NotAnActuator { reference: String },
 
+    #[error(
+        "{reference} is not a part whose temperature a test sets: \
+         temperatures apply to a simulated TH part with a B field and no \
+         Sim.Library"
+    )]
+    NotAThermistor { reference: String },
+
+    #[error("{reference} cannot be simulated as a thermistor: {reason}")]
+    Thermistor { reference: String, reason: String },
+
     #[error("{reference} has no pin {pin} to join; its pins are {pins}")]
     ActuatorPin {
         reference: String,
@@ -308,7 +330,7 @@ mod tests {
         Component, LibraryId, LibraryPart, LibraryPin, Net, PinKind,
     };
     use super::*;
-    use crate::{Actuation, Position};
+    use crate::{Actuation, Position, Temperatures};
 
     const EBC: &[(&str, &str)] = &[("1", "E"), ("2", "B"), ("3", "C")];
     const TWO_PINS: &[(&str, &str)] = &[("1", ""), ("2", "")];
@@ -358,6 +380,23 @@ mod tests {
         }
     }
 
+    /// A 10k NTC symbol with B 3380 K, set up as a resistor for KiCad.
+    fn ntc() -> LibraryPart {
+        let mut ntc = part(TWO_PINS);
+        ntc.fields = BTreeMap::from([
+            ("Sim.Device".to_owned(), "R".to_owned()),
+            ("B".to_owned(), "3380".to_owned()),
+        ]);
+        ntc
+    }
+
+    fn settings(positions: Positions) -> PartSettings {
+        PartSettings {
+            positions,
+            ..PartSettings::default()
+        }
+    }
+
     /// A design of `components`, with every net their pins name.
     fn design(components: Vec<Component>) -> Design {
         let mut names: Vec<String> = components
@@ -373,6 +412,7 @@ mod tests {
                 (id("Q"), part(EBC)),
                 (id("J"), part(TWO_PINS)),
                 (id("SW_Push"), part(TWO_PINS)),
+                (id("NTC"), ntc()),
             ]),
             nets: names
                 .into_iter()
@@ -473,7 +513,7 @@ mod tests {
             Actuation::fixed(Position::Closed),
         )]);
         let netlist = design
-            .netlist_with_positions(&[], &positions)
+            .netlist_with(&[], &settings(positions))
             .expect("builds");
         assert_eq!(
             element_lines(&netlist),
@@ -494,7 +534,7 @@ mod tests {
             ("SW9".to_owned(), closed()),
         ]);
         let Err(NetlistError::Parts(errors)) =
-            design.netlist_with_positions(&[], &positions)
+            design.netlist_with(&[], &settings(positions))
         else {
             panic!("positions accepted");
         };
@@ -506,5 +546,47 @@ mod tests {
             })
             .collect();
         assert_eq!(rejected, ["R1", "SW2", "SW9"]);
+    }
+
+    #[test]
+    fn a_b_field_makes_a_th_part_a_thermistor_at_its_set_temperature() {
+        let design = design(vec![
+            component("TH1", "10k", "NTC", &["a", "0"]),
+            component("TH2", "10k", "NTC", &["b", "0"]),
+        ]);
+        let settings = PartSettings {
+            temperatures: Temperatures::from([("TH1".to_owned(), 85.0)]),
+            ..PartSettings::default()
+        };
+        let netlist = design.netlist_with(&[], &settings).expect("builds");
+        let lines = element_lines(&netlist);
+        assert_eq!(lines[1], "RTH2 b 0 1e4");
+        let ohms: f64 = lines[0].rsplit(' ').next().unwrap().parse().unwrap();
+        assert!((1400.0..1500.0).contains(&ohms), "{ohms}");
+    }
+
+    #[test]
+    fn temperatures_for_a_part_that_is_not_a_thermistor_are_rejected() {
+        let design = design(vec![component("R1", "1k", "R", &["a", "0"])]);
+        let settings = PartSettings {
+            temperatures: Temperatures::from([
+                ("R1".to_owned(), 85.0),
+                ("TH9".to_owned(), 85.0),
+            ]),
+            ..PartSettings::default()
+        };
+        let Err(NetlistError::Parts(errors)) =
+            design.netlist_with(&[], &settings)
+        else {
+            panic!("temperatures accepted");
+        };
+        assert!(
+            errors.iter().all(|error| matches!(
+                error,
+                NetlistError::NotAThermistor { .. }
+            )),
+            "{errors:?}"
+        );
+        assert_eq!(errors.len(), 2);
     }
 }
