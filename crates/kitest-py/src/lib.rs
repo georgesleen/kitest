@@ -12,11 +12,11 @@ use pyo3_stub_gen::derive::{
 
 use ::kitest::{
     Ac, AcSupply, Actuation, Backend, Capture, Check, ComplexPoint, Config,
-    Corner, Data, DcSupply, Design, Faults, Frequency, Ltspice, ModelLibrary,
-    Ngspice, OperatingPoint, Outcome, PartSettings, PoleZero, PoleZeroTrace,
-    Position, Positions, Power, Probe, Pulse, Rail, RailKind, Response, Signal,
-    Sin, Spectra, Sweep, Tolerance, Tone, Tran, TranSource, Transient, Voltage,
-    VoltageOrigin,
+    Corner, Current, Data, DcSupply, Design, Faults, Frequency, Ltspice,
+    ModelLibrary, Ngspice, OperatingPoint, Outcome, PartSettings, PoleZero,
+    PoleZeroTrace, Position, Positions, Power, Probe, Pulse, Rail, RailKind,
+    Response, Signal, Sin, Spectra, Sweep, Tolerance, Tone, Tran, TranSource,
+    Transient, Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -744,6 +744,37 @@ impl PyVoltage {
 }
 
 #[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Current")]
+struct PyCurrent {
+    inner: Current,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyCurrent {
+    /// The value in amps.
+    fn amps(&self) -> f64 {
+        self.inner.amps()
+    }
+
+    /// Whether the current is within `tolerance` of `expected` amps.
+    fn near(&self, expected: f64, tolerance: PyTolerance) -> PyCheck {
+        PyCheck {
+            inner: Check::near(
+                self.inner.amps(),
+                expected,
+                tolerance.inner,
+                "A",
+            ),
+        }
+    }
+
+    fn __repr__(&self) -> String {
+        format!("Current({})", self.inner)
+    }
+}
+
+#[gen_stub_pyclass]
 #[pyclass(module = "kitest._kitest", name = "OperatingPoint")]
 struct PyOperatingPoint {
     inner: OperatingPoint,
@@ -761,6 +792,20 @@ impl PyOperatingPoint {
 
     fn nodes(&self) -> Vec<String> {
         self.inner.nodes().into_iter().map(String::from).collect()
+    }
+
+    /// The current that the supply on `node` delivers into the circuit.
+    ///
+    /// Raises `KeyError` if no supply passed to `run_op` drives `node`.
+    fn supply(&self, node: &str) -> PyResult<PyCurrent> {
+        self.inner
+            .supply(node)
+            .map(|inner| PyCurrent { inner })
+            .ok_or_else(|| {
+                pyo3::exceptions::PyKeyError::new_err(format!(
+                    "no supply drives {node:?}"
+                ))
+            })
     }
 }
 
@@ -1555,6 +1600,7 @@ fn _kitest(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PySpectra>()?;
     m.add_class::<PyCapture>()?;
     m.add_class::<PyVoltage>()?;
+    m.add_class::<PyCurrent>()?;
     m.add_class::<PyFrequency>()?;
     m.add_class::<PyTone>()?;
     m.add_class::<PySignal>()?;

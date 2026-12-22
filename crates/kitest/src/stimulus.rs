@@ -7,6 +7,9 @@ const SUPPLY_PREFIX: &str = "kt";
 pub(crate) trait Stimulus {
     fn spice_line(&self, name: &str) -> String;
 
+    /// The node this source drives.
+    fn node(&self) -> &str;
+
     /// The kind of source this renders as.
     fn element(&self) -> Element;
 }
@@ -48,6 +51,10 @@ impl DcSupply {
 }
 
 impl Stimulus for DcSupply {
+    fn node(&self) -> &str {
+        &self.node
+    }
+
     /// Render as a SPICE source line with the given element name.
     fn spice_line(&self, name: &str) -> String {
         format!(
@@ -94,6 +101,10 @@ impl AcSupply {
 }
 
 impl Stimulus for AcSupply {
+    fn node(&self) -> &str {
+        &self.node
+    }
+
     /// Render as a SPICE source line with the given element name.
     fn spice_line(&self, name: &str) -> String {
         format!(
@@ -336,6 +347,20 @@ pub(crate) fn inject<S: Stimulus>(netlist: &str, sources: &[S]) -> String {
         );
     }
     deck
+}
+
+/// Each of `sources` as its node and the element name [`inject`] gives it.
+pub(crate) fn injected<S: Stimulus>(sources: &[S]) -> Vec<(String, String)> {
+    sources
+        .iter()
+        .enumerate()
+        .map(|(index, source)| {
+            (
+                source.node().to_owned(),
+                element_name(source.element(), index),
+            )
+        })
+        .collect()
 }
 
 /// The unique element name kitest gives the `index`th injected source.

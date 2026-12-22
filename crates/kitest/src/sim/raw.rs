@@ -119,10 +119,14 @@ pub(super) fn operating_point(
         ));
     }
     let voltages = columns
-        .into_iter()
-        .filter_map(|(var, series)| Some((node_name(&var)?, series[0])))
+        .iter()
+        .filter_map(|(var, series)| Some((node_name(var)?, series[0])))
         .collect();
-    Ok(OperatingPoint::new(voltages))
+    let branches = columns
+        .iter()
+        .filter_map(|(var, series)| Some((branch_name(var)?, series[0])))
+        .collect();
+    Ok(OperatingPoint::new(voltages, branches))
 }
 
 /// Interpret a raw file as a transient run: a `time` axis plus node series.
@@ -186,6 +190,13 @@ fn node_signals<T>(
 fn node_name(var: &str) -> Option<String> {
     let lower = var.to_ascii_lowercase();
     Some(lower.strip_prefix("v(")?.strip_suffix(')')?.to_owned())
+}
+
+/// The lowercased element inside a branch current variable: `I(V1)` -> `v1`;
+/// `None` for other vars.
+fn branch_name(var: &str) -> Option<String> {
+    let lower = var.to_ascii_lowercase();
+    Some(lower.strip_prefix("i(")?.strip_suffix(')')?.to_owned())
 }
 
 fn parse_num<T: FromStr>(s: &str, what: &str) -> Result<T, String> {

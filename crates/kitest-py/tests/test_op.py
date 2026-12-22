@@ -28,3 +28,13 @@ def test_missing_node_raises():
     op = ng.run_op(DIVIDER, [kitest.DcSupply("vin", 5.0)])
     with pytest.raises(KeyError, match="known: .*vout"):
         op.node("nope")
+
+
+def test_a_supply_reports_the_current_it_delivers():
+    ng = kitest.Ngspice()
+    op = ng.run_op(DIVIDER, [kitest.DcSupply("vin", 5.0)])
+    # 5 V across the divider's 20 kohm.
+    assert op.supply("vin").amps() == pytest.approx(0.25e-3, rel=1e-6)
+    assert op.supply("vin").near(0.25e-3, kitest.Tolerance.percent(1.0))
+    with pytest.raises(KeyError, match="no supply drives"):
+        op.supply("vout")

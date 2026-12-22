@@ -10,8 +10,8 @@ mod sim;
 mod stimulus;
 
 pub use analysis::{
-    Check, ComplexHz, Frequency, OperatingPoint, PoleZero, Response, Signal,
-    Spectra, Tolerance, Tone, Transient, Voltage, node_key,
+    Check, ComplexHz, Current, Frequency, OperatingPoint, PoleZero, Response,
+    Signal, Spectra, Tolerance, Tone, Transient, Voltage, node_key,
 };
 pub use check::{
     CheckError, ExpectError, Expectation, Outcome, Report, Waveform,

@@ -10,6 +10,7 @@ import pytest
 from netlists import load
 
 RC_LOWPASS = load("rc.cir")
+DIVIDER = load("divider.cir")
 
 requires_ltspice = pytest.mark.skipif(
     shutil.which("ltspice") is None,
@@ -21,6 +22,13 @@ def test_ltspice_missing_binary_raises_simulation_error() -> None:
     lt = kitest.Ltspice("definitely-not-an-ltspice-binary")
     with pytest.raises(kitest.SimulationError):
         lt.run_op(RC_LOWPASS, [kitest.DcSupply("vin", 5.0)])
+
+
+@requires_ltspice
+def test_ltspice_supply_current_matches_ngspice_sign() -> None:
+    op = kitest.Ltspice().run_op(DIVIDER, [kitest.DcSupply("vin", 5.0)])
+    # 5 V across the divider's 20 kohm.
+    assert op.supply("vin").near(0.25e-3, kitest.Tolerance.percent(1.0))
 
 
 @requires_ltspice

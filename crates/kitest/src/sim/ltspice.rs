@@ -8,7 +8,7 @@ use super::exit_reason;
 use super::raw::{
     RawTable, decode_text, operating_point, parse_table, spectra, transient,
 };
-use crate::stimulus::{AcSupply, inject, inject_tran};
+use crate::stimulus::{AcSupply, inject, inject_tran, injected};
 use crate::{
     Ac, Backend, DcSupply, OperatingPoint, Spectra, Tran, TranSource, Transient,
 };
@@ -85,8 +85,9 @@ impl Backend for Ltspice {
         supplies: &[DcSupply],
     ) -> Result<OperatingPoint, LtspiceError> {
         let deck = inject(netlist, supplies);
-        operating_point(self.run_raw(&deck, ".op")?)
-            .map_err(LtspiceError::Parse)
+        Ok(operating_point(self.run_raw(&deck, ".op")?)
+            .map_err(LtspiceError::Parse)?
+            .with_supplies(injected(supplies)))
     }
 
     fn run_tran(

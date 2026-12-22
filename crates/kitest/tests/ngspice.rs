@@ -20,6 +20,19 @@ fn op_solves_voltage_divider() {
 }
 
 #[test]
+fn op_reports_the_current_each_supply_delivers() {
+    let result = Ngspice::default()
+        .run_op(DIVIDER, &[DcSupply::new("vin", 5.0)])
+        .unwrap();
+    let supplied = result.supply("vin").expect("vin is supplied");
+    assert!(
+        supplied.near(2.5e-4, Tolerance::abs(1e-9)),
+        "vin supplies {supplied}"
+    );
+    assert!(result.supply("vout").is_none());
+}
+
+#[test]
 fn tran_charges_rc() {
     let r = Ngspice::default()
         .run_tran(

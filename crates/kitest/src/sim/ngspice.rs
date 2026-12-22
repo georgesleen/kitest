@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::exit_reason;
 use super::raw::{self, RawTable};
-use crate::stimulus::{AcSupply, inject, inject_tran};
+use crate::stimulus::{AcSupply, inject, inject_tran, injected};
 use crate::{
     Ac, Backend, DcSupply, OperatingPoint, Spectra, Tran, TranSource, Transient,
 };
@@ -33,7 +33,8 @@ impl Backend for Ngspice {
         supplies: &[DcSupply],
     ) -> Result<OperatingPoint, NgspiceError> {
         let deck = inject(netlist, supplies);
-        operating_point(self.run_raw(&deck, "op")?)
+        Ok(operating_point(self.run_raw(&deck, "op")?)?
+            .with_supplies(injected(supplies)))
     }
 
     fn run_tran(

@@ -1,6 +1,7 @@
 //! Simulation outputs and the assertions over them.
 
 mod check;
+mod current;
 mod frequency;
 mod response;
 mod signal;
@@ -11,6 +12,7 @@ mod voltage;
 
 pub use check::Check;
 pub(crate) use check::si;
+pub use current::Current;
 pub use frequency::Frequency;
 pub use kitest_measure::{ComplexHz, PoleZero};
 pub use response::Response;
@@ -25,15 +27,48 @@ use kitest_scope::{AcTrace, Capture, Data, Trace};
 
 use num_complex::Complex64;
 
-/// DC operating-point voltages, one value per node.
+/// DC operating-point voltages, one value per node, and the current each
+/// injected supply delivers.
 #[derive(Debug)]
 pub struct OperatingPoint {
     voltages: BTreeMap<String, f64>,
+    /// Branch current of each voltage source by lowercase element name, in
+    /// SPICE's sign: positive into the source's positive terminal.
+    branches: BTreeMap<String, f64>,
+    /// The element name of the injected supply on each node.
+    supplies: BTreeMap<String, String>,
 }
 
 impl OperatingPoint {
-    pub(crate) fn new(voltages: BTreeMap<String, f64>) -> Self {
-        Self { voltages }
+    pub(crate) fn new(
+        voltages: BTreeMap<String, f64>,
+        branches: BTreeMap<String, f64>,
+    ) -> Self {
+        Self {
+            voltages,
+            branches,
+            supplies: BTreeMap::new(),
+        }
+    }
+
+    /// This operating point, with `supplies` naming the element of the
+    /// supply on each node.
+    pub(crate) fn with_supplies(
+        mut self,
+        supplies: impl IntoIterator<Item = (String, String)>,
+    ) -> Self {
+        self.supplies = supplies
+            .into_iter()
+            .map(|(node, element)| (key(&node), element.to_lowercase()))
+            .collect();
+        self
+    }
+
+    /// The current that the supply on `node` delivers into the circuit, or
+    /// `None` if no injected supply drives that node.
+    pub fn supply(&self, node: &str) -> Option<Current> {
+        let element = self.supplies.get(&key(node))?;
+        Some(Current::new(-*self.branches.get(element)?))
     }
 
     /// DC voltage at `node`, a SPICE node or schematic net name, or `None`

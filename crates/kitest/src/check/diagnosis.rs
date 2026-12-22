@@ -128,7 +128,7 @@ mod tests {
             .iter()
             .map(|&(node, volts)| (node.to_lowercase(), volts))
             .collect();
-        OperatingPoint::new(voltages)
+        OperatingPoint::new(voltages, BTreeMap::new())
     }
 
     fn bjt(model_type: &'static str) -> Transistor {

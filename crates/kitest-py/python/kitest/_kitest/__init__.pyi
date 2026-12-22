@@ -14,6 +14,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "Corner",
+    "Current",
     "DcSupply",
     "Design",
     "Frequency",
@@ -158,6 +159,18 @@ class Corner:
         """
 
 @typing.final
+class Current:
+    def amps(self) -> builtins.float:
+        r"""
+        The value in amps.
+        """
+    def near(self, expected: builtins.float, tolerance: Tolerance) -> Check:
+        r"""
+        Whether the current is within `tolerance` of `expected` amps.
+        """
+    def __repr__(self) -> builtins.str: ...
+
+@typing.final
 class DcSupply:
     def __new__(cls, node: builtins.str, volts: builtins.float) -> DcSupply: ...
 
@@ -261,6 +274,12 @@ class Ngspice:
 class OperatingPoint:
     def node(self, node: builtins.str) -> Voltage: ...
     def nodes(self) -> builtins.list[builtins.str]: ...
+    def supply(self, node: builtins.str) -> Current:
+        r"""
+        The current that the supply on `node` delivers into the circuit.
+        
+        Raises `KeyError` if no supply passed to `run_op` drives `node`.
+        """
 
 @typing.final
 class Outcome:
