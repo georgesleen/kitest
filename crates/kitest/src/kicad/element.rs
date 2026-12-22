@@ -24,6 +24,9 @@ const SIM_PINS: &str = "Sim.Pins";
 const DEFAULT_MODEL_PREFIX: &str = "kitest_default_";
 /// Element letter for a subcircuit instance.
 const SUBCIRCUIT_LETTER: char = 'X';
+/// Low-ohm copper bridge resistance used to short KiCad net-tie pins without
+/// creating SPICE ideal voltage-source loops if ties appear in parallel.
+const NET_TIE_OHMS: f64 = 1e-4;
 
 /// A part as SPICE: its element line and the model card that line names.
 #[derive(Debug, PartialEq)]
@@ -70,23 +73,77 @@ pub(crate) fn element<'a>(
         {
             Ok(None)
         }
+        None if sim_device.is_none()
+            && !part.fields.contains_key(SIM_DEVICE)
+            && is_net_tie(component) =>
+        {
+            net_tie(component, part, nodes)
+        }
         None => defaulted(component, part, sim_device, nodes).map(Some),
     }
+}
+
+/// Alphabetic prefix of `component`'s reference designator (e.g. `"NT"` for
+/// `"NT1"`).
+fn reference_prefix(component: &Component) -> &str {
+    component
+        .reference
+        .split(|character: char| !character.is_ascii_alphabetic())
+        .next()
+        .unwrap_or_default()
 }
 
 /// Whether an unmodeled part is a connector or mechanical symbol (`J`, `TP`,
 /// `H`, `MH`, `FID`) that contributes no electrical element of its own, leaving
 /// its attached nets open for external stimulus.
 fn is_open_boundary(component: &Component) -> bool {
-    let prefix = component
-        .reference
-        .split(|character: char| !character.is_ascii_alphabetic())
-        .next()
-        .unwrap_or_default();
     matches!(
-        prefix.to_ascii_uppercase().as_str(),
+        reference_prefix(component).to_ascii_uppercase().as_str(),
         "J" | "TP" | "H" | "MH" | "FID"
     )
+}
+
+/// Whether an unmodeled part is a KiCad net tie (`NT*`, e.g. `NetTie_2`,
+/// `NetTie_3`, `NetTie_4`) that copper-shorts all of its pins together on the
+/// PCB while keeping the attached net names distinct.
+fn is_net_tie(component: &Component) -> bool {
+    reference_prefix(component).eq_ignore_ascii_case("NT")
+}
+
+/// Star-connect all pins of a KiCad net tie to its first pin via tiny
+/// `NET_TIE_OHMS` resistors so both net names remain probeable in simulation.
+fn net_tie<'a>(
+    component: &Component,
+    part: &LibraryPart,
+    nodes: &BTreeMap<&str, Cow<'_, str>>,
+) -> Result<Option<Element<'a>>, NetlistError> {
+    let Some((first_pin, rest)) = part.pins.split_first() else {
+        return Ok(None);
+    };
+    let anchor = node(component, &first_pin.number, nodes)?;
+    let base = element_name('R', &component.reference);
+    let mut lines = Vec::new();
+    for (index, pin) in rest.iter().enumerate() {
+        let other = node(component, &pin.number, nodes)?;
+        if other == anchor {
+            continue;
+        }
+        let name = if rest.len() == 1 {
+            base.clone()
+        } else {
+            format!("{base}_{}", index + 2)
+        };
+        lines.push(format!("{name} {anchor} {other} {NET_TIE_OHMS:e}"));
+    }
+    if lines.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Element {
+        line: lines.join("\n"),
+        card: None,
+        defaulted: false,
+        transistor: None,
+    }))
 }
 
 /// `component` bound to the model its `Sim.Library` file defines, as KiCad's
@@ -874,5 +931,41 @@ mod tests {
         let resolved =
             resolve(&jfet, &part(&pins), &[]).expect("explicit JFET simulates");
         assert!(resolved.defaulted);
+    }
+
+    #[test]
+    fn unmodeled_net_ties_short_all_pins_with_low_ohm_resistors() {
+        let tie2 = component("NT1", "NetTie_2", &[], &["1", "2"]);
+        let resolved2 = resolve(&tie2, &part(TWO_PINS), &[]).expect("tie2");
+        assert_eq!(resolved2.line, "RNT1 n1 n2 1e-4");
+        assert!(!resolved2.defaulted);
+        assert!(resolved2.card.is_none());
+
+        let tie3 = component("NT2", "NetTie_3", &[], &["1", "2", "3"]);
+        let three_pins = [("1", "1"), ("2", "2"), ("3", "3")];
+        let resolved3 = resolve(&tie3, &part(&three_pins), &[]).expect("tie3");
+        assert_eq!(resolved3.line, "RNT2_2 n1 n2 1e-4\nRNT2_3 n1 n3 1e-4");
+        assert!(!resolved3.defaulted);
+
+        // A net tie whose pins already share the same net emits nothing.
+        let mut same_net = component("NT3", "NetTie_2", &[], &["1", "2"]);
+        let shared = same_net.pins["1"].clone();
+        same_net.pins.insert("2".to_owned(), shared.clone());
+        let same = element(
+            &same_net,
+            &part(TWO_PINS),
+            &[],
+            &BTreeMap::from([(shared.as_str(), Cow::Borrowed("gnd"))]),
+        )
+        .expect("same-net tie");
+        assert!(same.is_none());
+
+        // An explicit Sim.Device on an NT-prefixed part still overrides.
+        let explicit =
+            component("NT4", "NetTie_2", &[("Sim.Device", "R")], &["1", "2"]);
+        assert!(matches!(
+            resolve(&explicit, &part(TWO_PINS), &[]),
+            Err(NetlistError::BadValue { .. })
+        ));
     }
 }
