@@ -113,6 +113,33 @@ The test should contain the design and the intent, and nothing else.
 - An install check for `ngspice` and `kicad-cli`, so a missing tool is
   a clear first message rather than a spawn error.
 
+## Corners
+
+A board's corners are process, voltage and temperature, as on silicon. On
+a board, process is the spread of the parts. kitest runs every check at
+each supply corner today. The other two follow, in this order:
+
+- A thermistor as a test input, set by reference like an actuator:
+  `temperatures={"TH1": 120}`. A thermistor with no model is a built-in,
+  with its resistance from R25 and B on the symbol. It reports a local
+  temperature, such as a hot FET on a cool board, so it is not an ambient
+  corner. A timed temperature follows the timed press.
+- Ambient temperature corners. A temperature on each analysis and a
+  temperature list in `kitest.toml`, beside the supply corners. ngspice's
+  `.temp` moves every semiconductor model and resistor coefficient, to the
+  fidelity each model has.
+- Passive tolerance corners. A tolerance on each resistor, capacitor and
+  inductor, from a field or a project default. Worst-case runs first,
+  where each part sits at the limit that pushes a check towards failure;
+  Monte Carlo after, with a seed so a failure reproduces.
+- Active-part spread, opt-in for each model. A model library entry gives
+  datasheet minimum, typical and maximum cards for the parameters that
+  matter, such as a TVS breakdown voltage or an amplifier offset. Vendor
+  models rarely carry corners, so a part with one card stays typical and
+  the report says so.
+- A report that names the corner a check failed at, with the part values
+  that corner used.
+
 ## Scope
 
 An oscilloscope, spectrum analyser, and VNA in one window, with the one
@@ -392,7 +419,6 @@ the part rather than the connector. Ordered easiest first.
 
 ## Far horizon
 
-- Corners and Monte Carlo over component tolerance.
 - A second backend behind the `Backend` trait, Xyce or a PSS-capable
   engine, for high-Q oscillators that a transient cannot reach.
 - Parasitic extraction from layout, which is where a schematic-level
