@@ -24,9 +24,15 @@
   inside the design.
 - Missing models handled by boundary isolation, behavioral mocks, and explicit
   fidelity tiers. Vendor dialect import is deferred.
-- MCU-in-loop runs the **real compiled ELF on Renode** (RP2040 first), reached via
-  a throwaway behavioral pin-driver scaffold that de-risks the co-sim boundary
-  first. Running the binary makes it language- and RTOS-agnostic.
+- Firmware co-simulation executes the real compiled binary, language- and
+  RTOS-agnostic. Renode first, with RP2040 LED dimming and closed-loop RC
+  control as reference examples; other execution backends remain possible.
+- Functional emulation is the default. Event-timed and cycle-accurate models
+  use the same virtual-time and pin boundary where supported, with explicit
+  fidelity limits rather than a promise of cycle accuracy for every board.
+- Board packages assemble backend-native models and expose circuit connections.
+  kitest owns synchronization, not a catalogue of CPU and peripheral models.
+  Users can supply missing models without changing kitest.
 - **LGPL-3.0-or-later** (changed from AGPL-3.0). kitest's own code stays copyleft,
   but importing it to author testbenches or run firmware imposes nothing on those,
   so companies can use it like they use Linux. AGPL's network clause guarded a

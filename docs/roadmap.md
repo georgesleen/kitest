@@ -199,24 +199,133 @@ The one architectural change that is certain. Both firmware co-simulation
 and interactive probing need a simulation that can be advanced, read and
 perturbed, rather than run to completion and parsed.
 
-- A second `Backend` driving `ngspice -p` over a pipe: `.tran` declared
-  in the deck, `step` to advance, `alter` to perturb. Batch stays for
-  everything that does not need stepping.
-- Settled in `notes/open-questions.md`: indexed reads of
-  `v(node)[length-1]`, 0.588 ms per step, read and alter, and no
-  `libngspice`, so ngspice's GPL stays behind the process boundary.
+- A second backend providing a live simulation session beside the batch
+  backend. Batch stays for analyses that do not need interaction.
+- Prefer a subprocess boundary. The `ngspice -p` pipe approach explored in
+  `notes/open-questions.md` is a candidate, not a settled synchronization
+  contract: command throughput does not establish event-time accuracy.
+- Prove headless operation, advancement to event boundaries, source
+  discontinuities and reads at specified times. A solver `step` advances
+  an adaptive point, not a requested duration; `alter` alone does not
+  establish an exact source-edge timestamp.
+- Define time tolerances and event ordering. Do not assume rollback is
+  available or allow interpolation across a discontinuity to stand in
+  for applying the event at its timestamp.
 
 ## Firmware in the loop
 
-- A behavioural clock source, so an MCU's oscillator does not have to be
-  simulated at all.
-- A pin boundary: GPIO as sources, ADC as node reads, driven first by a
-  scriptable stand-in to retire the time-synchronisation risk on a
-  boundary we control.
-- Then the real compiled ELF on Renode, which makes the work language
-  and RTOS agnostic because it executes the binary. The deep part is the
-  clock bridge between an adaptive analog timestep and instruction
-  stepping.
+Run real compiled firmware against the circuit, language- and RTOS-agnostic.
+Renode is the first execution backend; the integration boundary leaves room
+for QEMU, dedicated simulators and HDL co-simulation. Functional emulation
+is the default, with higher timing fidelity selected explicitly.
+
+### Board packages, not a board catalogue
+
+- kitest owns circuit coupling and synchronization. Execution backends own
+  CPU and peripheral behaviour; board authors assemble and extend models.
+  Adding a peripheral must not require changing kitest or adding a backend.
+- The easy path is a board package, firmware image, pin-to-net connections
+  and tests. No user-written adapter or knowledge of synchronization
+  internals for a supported board and peripheral combination.
+- Keep reusable board descriptions separate from test-specific connections,
+  stimulus and assertions. Reference backend-native descriptions rather
+  than duplicate their modelling languages. The configuration format is
+  not chosen yet.
+- A custom board using a supported chip should mostly need configuration.
+  Missing peripherals require executable models, not just a register map
+  or a chip name in a configuration file. Models may be supplied by users,
+  vendors or the community.
+- Document supported peripherals, modes, loading paths and fidelity.
+  Surface unsupported behaviour and approximation warnings; never silently
+  substitute a mock or a host build for binary execution.
+- A native build of production code with an injected host HAL is an optional
+  route for testing shared logic, not evidence that target drivers, the
+  original binary or the board have been validated.
+
+### Peripheral and electrical boundary
+
+- Use Renode's existing bus dispatch and peripheral modelling facilities.
+  MMIO reads and writes enter models implementing register semantics and
+  side effects. Autonomous activity uses emulated clocks and scheduled
+  events, including timers, DMA and PIO execution.
+- Keep peripheral-specific logic in the execution backend. Timestamped pin
+  activity must work regardless of whether it originates from the CPU,
+  DMA, a timer or PIO. RP2040 PIO is an extension case, not a prerequisite
+  for the first example.
+- Couple GPIO outputs and ADC samples to circuit nets. Make drive state,
+  high impedance, open drain, input thresholds, reference voltage and
+  sampling time explicit as the electrical models expand. An ideal voltage
+  source is a declared approximation, not a faithful I/O buffer.
+- Internal interrupt requests, masking, priority and handler execution
+  belong to peripheral, interrupt-controller and CPU models. External
+  circuit events enter through pin changes, not direct calls to handlers.
+  Threshold crossings and short pulses must not be lost between
+  synchronization points.
+- Model external memory through the backend's controller and memory-device
+  models. Distinguish preloaded mapped memory from boot, protocol,
+  erase/program and timing support. Command-level transactions do not
+  validate memory-bus signal integrity. Give each run isolated writable
+  memory state without modifying the supplied image.
+- A behavioural clock source avoids solving the MCU oscillator circuit
+  when its electrical behaviour is outside the test's scope.
+
+### Fidelity and synchronization
+
+- Support functional, event-timed and cycle-accurate execution through the
+  same time-and-pin boundary. Functional is the default; each backend and
+  board declares which fidelity it actually provides.
+- Functional correctness does not imply accurate interrupt latency.
+  Instruction stepping or a smaller Renode quantum does not establish
+  cycle accuracy. Cycle-accurate models may need pipelines, XIP/cache
+  latency, bus contention, DMA arbitration and clock-domain behaviour.
+- Higher fidelity may use dedicated simulators or RTL/HDL models where
+  available. Accurate proprietary-chip models are a prerequisite, not
+  something configuration or longer runtime can supply.
+- Express the bridge in virtual timestamps, bounded advancement, input
+  events and sampling requests, not a fixed number of CPU instructions.
+  Keep synchronization intervals configurable and model timed conversion
+  completion separately from analog sampling.
+- Do not force an analog solve for every internal CPU cycle. Synchronize
+  relevant electrical events, samples and crossings with measured error
+  bounds; dense external activity may still be expensive.
+
+### Reference examples and acceptance
+
+- RP2040 with external QSPI flash: real firmware reads an analog input and
+  dims an LED with hardware PWM. Exercise a declared flash/boot path, ADC,
+  PWM and LED current measurements. Do not replace PWM with bit-banging or
+  claim full QSPI support from mapped-flash execution.
+- Keep the LED dimmer as the easy feed-forward example. Add a closed-loop
+  PWM-to-RC voltage controller whose ADC samples come from the live circuit
+  solver, not precomputed values or a second implementation of the plant.
+- Establish polling feedback first, then timer-initiated ADC sampling and
+  interrupt-driven control using the actual firmware handlers. Verify the
+  selected models support the peripheral interactions; DMA is a later
+  variant, not a prerequisite.
+- Check startup, setpoint changes, switched-load disturbance rejection and
+  an unreachable target. Choose PWM frequency, RC values, sampling rate
+  and controller gains together. Demonstrate convergence as synchronization
+  tolerances tighten and compare relevant behaviour with a physical board.
+- Event replay is useful boundary evidence, but is not acceptance of a
+  live feedback bridge or a working kitest firmware backend.
+
+### Model-authoring guidance
+
+- Document using existing boards, assembling custom boards and adding
+  missing peripherals through Renode. Keep functional omissions distinct
+  from timing and electrical approximations.
+- Provide an agent skill for model authors using reference manuals,
+  datasheets, errata and existing models. Require traceable register
+  semantics, timed behaviour, interconnects, reset behaviour and an explicit
+  support statement.
+- Validate models independently of the application being tested, with
+  compiled firmware tests and hardware comparisons where accuracy matters.
+  A register description can supply layout, not the complete behaviour;
+  agent-generated models still require review.
+- Extend to SBCs and Linux through suitable system-emulation backends.
+  Distinguish application testing on generic virtual hardware from testing
+  a particular board's kernel, drivers and peripherals. Booting Linux alone
+  does not establish board I/O coverage or real-board scheduling latency.
 
 ## GUI integration
 
