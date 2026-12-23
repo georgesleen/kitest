@@ -1,6 +1,7 @@
 //! A scope's plots: panes of channels over one shared x axis.
 
 pub mod bode;
+mod colors;
 mod decimate;
 mod measure;
 mod pane;
@@ -10,11 +11,11 @@ pub mod time;
 mod view;
 mod window;
 
+pub use colors::Colors;
 pub use measure::Measurement;
 pub use pz::PzView;
 pub use view::View;
 
-use eframe::egui::Color32;
 use egui_plot::{AxisHints, GridInput, GridMark, PlotPoint};
 use kitest_measure::Curve;
 
@@ -213,21 +214,6 @@ pub fn is_internal_trace(name: &str) -> bool {
         || name.starts_with("unconnected-")
         || name.contains('.')
         || name.contains('#')
-}
-
-/// The fixed colour of the trace at `index`.
-pub fn color(index: usize) -> Color32 {
-    const PALETTE: [Color32; 8] = [
-        Color32::from_rgb(86, 180, 233),
-        Color32::from_rgb(230, 159, 0),
-        Color32::from_rgb(0, 158, 115),
-        Color32::from_rgb(240, 228, 66),
-        Color32::from_rgb(0, 114, 178),
-        Color32::from_rgb(213, 94, 0),
-        Color32::from_rgb(204, 121, 167),
-        Color32::from_rgb(160, 160, 160),
-    ];
-    PALETTE[index % PALETTE.len()]
 }
 
 #[cfg(test)]

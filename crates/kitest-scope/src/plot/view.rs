@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::measure::{Measurement, Value};
 use super::pane::{Action, Pane, Shared};
 use super::window::{Window, X_GRID_LINES};
-use super::{Channel, Quantity, Unit};
+use super::{Channel, Colors, Quantity, Unit};
 use crate::control::Command;
 
 /// A trace, level, and edge that align each run to time zero.
@@ -619,8 +619,14 @@ impl View {
     /// Draws the cursor line and the panes, and returns the commands their
     /// interactions ask for.
     ///
-    /// `shown` holds one flag per trace.
-    pub fn show(&mut self, ui: &mut egui::Ui, shown: &[bool]) -> Vec<Command> {
+    /// `shown` holds one flag per trace, and `colors` a color for each shown
+    /// one.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        shown: &[bool],
+        colors: &Colors,
+    ) -> Vec<Command> {
         let mut commands = Vec::new();
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             commands.push(Command::Cursors { a: None, b: None });
@@ -645,6 +651,7 @@ impl View {
             expectations: &self.expectations,
             horizontal_markers: &self.horizontal_markers,
             show_harmonics: self.show_harmonics,
+            colors,
         };
         let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
         let strips: f32 = self

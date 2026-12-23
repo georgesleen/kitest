@@ -10,7 +10,7 @@ use egui_plot::{
 use super::measure::{Measurement, Value};
 use super::view::Link;
 use super::window::{Window, Y_GRID_LINES, Y_MARGIN};
-use super::{Channel, Quantity, Unit, axis, color, decade_grid, decimate};
+use super::{Channel, Colors, Quantity, Unit, axis, decade_grid, decimate};
 
 /// The x zoom exponent per point of scroll.
 const ZOOM_PER_POINT: f64 = 1.0 / 200.0;
@@ -28,6 +28,14 @@ pub(super) struct Shared<'v> {
     pub expectations: &'v [kitest_scope::Expectation],
     pub horizontal_markers: &'v [(usize, f64, String)],
     pub show_harmonics: Option<bool>,
+    pub colors: &'v Colors,
+}
+
+impl Shared<'_> {
+    /// The color of the shown trace `trace`.
+    fn color(&self, trace: usize) -> egui::Color32 {
+        self.colors.get(trace).unwrap_or(egui::Color32::GRAY)
+    }
 }
 
 /// A change a pane asks its view to make, in plot coordinates.
@@ -193,7 +201,10 @@ impl Pane {
                 self.quantity.unit.format(y_spacing, y_spacing, y_spacing)
             ));
             for channel in self.shown_channels(shared.channels, shared.shown) {
-                ui.colored_label(color(channel.trace), channel.name.as_str());
+                ui.colored_label(
+                    shared.color(channel.trace),
+                    channel.name.as_str(),
+                );
             }
         });
         for expectation in shared.expectations.iter().filter(|expectation| {
@@ -270,7 +281,7 @@ impl Pane {
                 );
                 plot_ui.line(
                     Line::new("", points)
-                        .color(color(trace).gamma_multiply(0.28))
+                        .color(shared.color(trace).gamma_multiply(0.28))
                         .width(1.0),
                 );
             }
@@ -280,7 +291,7 @@ impl Pane {
                     decimate::visible(&channel.points, link.x.range(), columns);
                 plot_ui.line(
                     Line::new(channel.name.as_str(), points)
-                        .color(color(channel.trace))
+                        .color(shared.color(channel.trace))
                         .width(1.5),
                 );
             }
@@ -480,12 +491,12 @@ impl Pane {
                 if shared.shown.get(*trace).copied().unwrap_or(false) {
                     plot_ui.vline(
                         VLine::new("", *at)
-                            .color(color(*trace))
+                            .color(shared.color(*trace))
                             .style(LineStyle::dashed_dense()),
                     );
                     plot_ui.text(
                         Text::new("", PlotPoint::new(*at, top), label.as_str())
-                            .color(color(*trace))
+                            .color(shared.color(*trace))
                             .anchor(Align2::LEFT_TOP),
                     );
                 }
@@ -496,7 +507,7 @@ impl Pane {
                 }
                 plot_ui.hline(
                     egui_plot::HLine::new("", *at)
-                        .color(color(*trace).gamma_multiply(0.65))
+                        .color(shared.color(*trace).gamma_multiply(0.65))
                         .style(LineStyle::dotted_dense()),
                 );
                 plot_ui.text(
@@ -505,7 +516,7 @@ impl Pane {
                         PlotPoint::new(*link.x.range().start(), *at),
                         label.as_str(),
                     )
-                    .color(color(*trace))
+                    .color(shared.color(*trace))
                     .anchor(Align2::LEFT_BOTTOM),
                 );
             }
@@ -665,11 +676,11 @@ impl Pane {
                             {
                                 if let Some(value) = channel.curve().at(at) {
                                     ui.colored_label(
-                                        color(channel.trace),
+                                        shared.color(channel.trace),
                                         channel.name.as_str(),
                                     );
                                     ui.colored_label(
-                                        color(channel.trace),
+                                        shared.color(channel.trace),
                                         y.reading(value, y_spacing),
                                     );
                                     ui.end_row();
@@ -777,7 +788,7 @@ impl Pane {
                 for channel in
                     self.shown_channels(shared.channels, shared.shown)
                 {
-                    let tint = color(channel.trace);
+                    let tint = shared.color(channel.trace);
                     ui.colored_label(tint, channel.name.as_str());
                     for measurement in &self.measurements {
                         let text = measurement

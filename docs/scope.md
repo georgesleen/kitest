@@ -111,6 +111,9 @@ set a menu trigger.
 | Escape | Remove both cursors. |
 | Ctrl+S | Open the PNG save dialog. |
 
+Each shown trace takes its own color, and keeps it until it is hidden. Colors
+repeat only when more than eight traces are shown.
+
 The command modifier is Command on platforms that use it instead of Ctrl.
 The Reference, Trigger and right-click menus list only the shown traces.
 Right-click a pane for each channel's **Move to a new pane** (when the pane
