@@ -2,7 +2,18 @@
 
 use kitest_measure::Curve;
 
+use super::check::si;
 use crate::{Tolerance, Tone};
+
+/// A signal that never passes a level in the direction asked for.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("the signal never {direction} through {level} after {start}{range}")]
+pub struct NoCrossing {
+    direction: &'static str,
+    level: String,
+    start: String,
+    range: String,
+}
 
 /// A time-domain waveform: real values over a time axis.
 pub struct Signal<'a> {
@@ -90,6 +101,58 @@ impl<'a> Signal<'a> {
         (min <= max).then_some((min, max))
     }
 
+    /// When the signal first rises through `level` volts, in seconds,
+    /// interpolated between samples. Looks from `start`, or from the first
+    /// sample.
+    pub fn rises_through(
+        &self,
+        level: f64,
+        start: Option<f64>,
+    ) -> Result<f64, NoCrossing> {
+        self.crosses(level, start, true)
+    }
+
+    /// When the signal first falls through `level` volts, in seconds,
+    /// interpolated between samples. Looks from `start`, or from the first
+    /// sample.
+    pub fn falls_through(
+        &self,
+        level: f64,
+        start: Option<f64>,
+    ) -> Result<f64, NoCrossing> {
+        self.crosses(level, start, false)
+    }
+
+    fn crosses(
+        &self,
+        level: f64,
+        start: Option<f64>,
+        rising: bool,
+    ) -> Result<f64, NoCrossing> {
+        let from = start.unwrap_or(f64::NEG_INFINITY);
+        self.curve()
+            .crossings(level, from..=f64::INFINITY)
+            .into_iter()
+            .find(|crossing| crossing.rising == rising)
+            .map(|crossing| crossing.x)
+            .ok_or_else(|| {
+                let first = self.time.first().copied().unwrap_or(0.0);
+                NoCrossing {
+                    direction: if rising { "rises" } else { "falls" },
+                    level: si(level, "V"),
+                    start: si(start.unwrap_or(first), "s"),
+                    range: match self.extrema(start, None) {
+                        Some((min, max)) => format!(
+                            "; it stays between {} and {}",
+                            si(min, "V"),
+                            si(max, "V")
+                        ),
+                        None => "; it has no samples there".to_owned(),
+                    },
+                }
+            })
+    }
+
     fn curve(&self) -> Curve<'a> {
         Curve::new(self.time, self.values)
     }
@@ -135,6 +198,29 @@ mod tests {
         let worst = s.worst_deviation(1.0, 2.0).expect("window fits");
         assert!((worst - 0.1).abs() < 1e-9, "{worst}");
         assert_eq!(s.worst_deviation(1.0, 10.0), None);
+    }
+
+    #[test]
+    fn an_edge_is_timed_between_samples_from_the_start() {
+        let values = [0.0, 1.0, 0.0, 1.0, 0.0];
+        let s = Signal::new(&TIME, &values);
+        assert_eq!(s.rises_through(0.5, None), Ok(0.5));
+        assert_eq!(s.falls_through(0.25, None), Ok(1.75));
+        assert_eq!(s.rises_through(0.5, Some(1.0)), Ok(2.5));
+    }
+
+    #[test]
+    fn a_level_never_crossed_is_an_error_with_the_range() {
+        let values = [0.0, 1.0, 1.0, 1.0, 1.0];
+        let s = Signal::new(&TIME, &values);
+        let error = s.falls_through(0.5, Some(1.0)).unwrap_err().to_string();
+        assert_eq!(
+            error,
+            "the signal never falls through 500 mV after 1 s; it stays \
+             between 1 V and 1 V"
+        );
+        assert!(s.rises_through(0.5, Some(9.0)).is_err());
+        assert!(Signal::new(&[], &[]).rises_through(0.5, None).is_err());
     }
 
     #[test]

@@ -481,6 +481,20 @@ class Signal:
         r"""
         The strongest sinusoid in this waveform.
         """
+    def rises_through(self, level: builtins.float, *, start: typing.Optional[builtins.float] = None) -> builtins.float:
+        r"""
+        When the signal first rises through `level` volts, in seconds,
+        interpolated between samples, looking from `start` seconds.
+        
+        Raises `ValueError` if it never does.
+        """
+    def falls_through(self, level: builtins.float, *, start: typing.Optional[builtins.float] = None) -> builtins.float:
+        r"""
+        When the signal first falls through `level` volts, in seconds,
+        interpolated between samples, looking from `start` seconds.
+        
+        Raises `ValueError` if it never does.
+        """
 
 class SimulationError(KitestError):
     r"""

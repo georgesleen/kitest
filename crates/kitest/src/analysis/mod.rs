@@ -16,7 +16,7 @@ pub use current::Current;
 pub use frequency::Frequency;
 pub use kitest_measure::{ComplexHz, PoleZero};
 pub use response::Response;
-pub use signal::Signal;
+pub use signal::{NoCrossing, Signal};
 pub use tolerance::Tolerance;
 pub use tone::Tone;
 pub use voltage::Voltage;
