@@ -6,6 +6,7 @@ mod live;
 mod model;
 mod plot;
 mod save;
+mod sidebar;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -167,6 +168,7 @@ fn window(paths: Vec<PathBuf>) -> ExitCode {
         dialog: None,
         screenshot: None,
         message: None,
+        trace_filter: String::new(),
         requests,
         _socket: socket,
     };
@@ -204,6 +206,8 @@ struct Scope {
     dialog: Option<Dialog>,
     screenshot: Option<Screenshot>,
     message: Option<String>,
+    /// Text that the sidebar's trace names contain, in every tab.
+    trace_filter: String,
     requests: Receiver<live::Envelope>,
     _socket: live::Socket,
 }
@@ -446,14 +450,7 @@ impl eframe::App for Scope {
                                     .push(Command::Reference { trace: None });
                                 ui.close();
                             }
-                            let mut internal = Vec::new();
-                            for (index, name) in
-                                self.model().names().iter().enumerate()
-                            {
-                                if plot::is_internal_trace(name) {
-                                    internal.push((index, name));
-                                    continue;
-                                }
+                            for (index, name) in self.model().shown_names() {
                                 if ui
                                     .selectable_label(
                                         current == Some(index),
@@ -466,31 +463,6 @@ impl eframe::App for Scope {
                                     });
                                     ui.close();
                                 }
-                            }
-                            if !internal.is_empty() {
-                                ui.menu_button(
-                                    format!("Internal ({})", internal.len()),
-                                    |ui| {
-                                        for (index, name) in internal {
-                                            if ui
-                                                .selectable_label(
-                                                    current == Some(index),
-                                                    name,
-                                                )
-                                                .clicked()
-                                            {
-                                                commands.push(
-                                                    Command::Reference {
-                                                        trace: Some(
-                                                            name.clone(),
-                                                        ),
-                                                    },
-                                                );
-                                                ui.close();
-                                            }
-                                        }
-                                    },
-                                );
                             }
                         });
                     }
@@ -510,12 +482,7 @@ impl eframe::App for Scope {
                                     "Place cursor A at the trigger level first",
                                 );
                             }
-                            let mut internal = Vec::new();
-                            for name in self.model().names() {
-                                if plot::is_internal_trace(name) {
-                                    internal.push(name);
-                                    continue;
-                                }
+                            for (_, name) in self.model().shown_names() {
                                 ui.menu_button(name, |ui| {
                                     for (edge, label) in [
                                         (control::Edge::Rising, "Rising edge"),
@@ -540,49 +507,6 @@ impl eframe::App for Scope {
                                         }
                                     }
                                 });
-                            }
-                            if !internal.is_empty() {
-                                ui.menu_button(
-                                    format!("Internal ({})", internal.len()),
-                                    |ui| {
-                                        for name in internal {
-                                            ui.menu_button(name, |ui| {
-                                                for (edge, label) in [
-                                                    (
-                                                        control::Edge::Rising,
-                                                        "Rising edge",
-                                                    ),
-                                                    (
-                                                        control::Edge::Falling,
-                                                        "Falling edge",
-                                                    ),
-                                                ] {
-                                                    if ui
-                                                        .add_enabled(
-                                                            ready,
-                                                            egui::Button::new(
-                                                                label,
-                                                            ),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        commands.push(
-                                                            Command::Trigger {
-                                                                trace: Some(
-                                                                    name.clone(
-                                                                    ),
-                                                                ),
-                                                                edge,
-                                                                level: None,
-                                                            },
-                                                        );
-                                                        ui.close();
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    },
-                                );
                             }
                         });
                     }
@@ -630,61 +554,13 @@ impl eframe::App for Scope {
             }
         }
         egui::Panel::left("traces").show(ui, |ui| {
-            ui.heading("Traces");
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut internal = Vec::new();
-                for (index, (name, &shown)) in self
-                    .model()
-                    .names()
-                    .iter()
-                    .zip(self.model().shown())
-                    .enumerate()
-                {
-                    if plot::is_internal_trace(name) {
-                        internal.push((index, name.clone(), shown));
-                        continue;
-                    }
-                    let mut checked = shown;
-                    if ui
-                        .checkbox(
-                            &mut checked,
-                            egui::RichText::new(name).color(plot::color(index)),
-                        )
-                        .changed()
-                    {
-                        commands.push(Command::Show {
-                            trace: name.clone(),
-                            shown: checked,
-                        });
-                    }
-                }
-                if !internal.is_empty() {
-                    ui.add_space(6.0);
-                    egui::CollapsingHeader::new(format!(
-                        "Internal ({})",
-                        internal.len()
-                    ))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        for (index, name, shown) in internal {
-                            let mut checked = shown;
-                            if ui
-                                .checkbox(
-                                    &mut checked,
-                                    egui::RichText::new(&name)
-                                        .color(plot::color(index)),
-                                )
-                                .changed()
-                            {
-                                commands.push(Command::Show {
-                                    trace: name,
-                                    shown: checked,
-                                });
-                            }
-                        }
-                    });
-                }
-            });
+            let model = &self.tabs[self.active_tab];
+            commands.extend(sidebar::show(
+                ui,
+                model.names(),
+                model.shown(),
+                &mut self.trace_filter,
+            ));
         });
         for command in commands {
             self.run(&ctx, command);
@@ -787,6 +663,7 @@ mod tests {
             dialog: None,
             screenshot: None,
             message: None,
+            trace_filter: String::new(),
             requests: rx,
             _socket: socket,
         };

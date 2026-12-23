@@ -151,6 +151,14 @@ impl Model {
         &self.shown
     }
 
+    /// The shown traces, each with its index.
+    pub fn shown_names(&self) -> impl Iterator<Item = (usize, &String)> {
+        self.names
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| self.shown[index])
+    }
+
     /// The instrument on show.
     pub fn view_name(&self) -> ViewName {
         self.derived
@@ -701,7 +709,8 @@ fn initial_spectrum(capture: &Capture) -> bool {
 }
 
 /// Which traces start visible when a capture opens: traces with expectations
-/// attached (plus any time-varying stimulus inputs); otherwise, in a large
+/// attached, plus those the capture asks to show, or its time-varying
+/// stimulus inputs if it asks for none; otherwise, in a large
 /// KiCad capture, the named schematic nets (`/...`); otherwise all traces.
 fn initial_shown(family: &[Capture], names: &[String]) -> Vec<bool> {
     let featured: Vec<String> = family
@@ -711,11 +720,16 @@ fn initial_shown(family: &[Capture], names: &[String]) -> Vec<bool> {
                 .corner
                 .as_deref()
                 .map_or_else(String::new, |corner| format!(" [{corner}]"));
+            let context = if capture.shown.is_empty() {
+                &capture.inputs
+            } else {
+                &capture.shown
+            };
             capture
                 .expectations
                 .iter()
-                .map(|expectation| expectation.trace.as_str())
-                .chain(capture.inputs.iter().map(String::as_str))
+                .map(|expectation| &expectation.trace)
+                .chain(context)
                 .map(move |trace| format!("{trace}{suffix}"))
         })
         .collect();
@@ -927,6 +941,39 @@ mod tests {
             .unwrap();
         assert_eq!(state["view"], "primary");
         assert_eq!(state["plot"]["x"]["quantity"], "time");
+    }
+
+    #[test]
+    fn a_capture_opens_with_its_checked_traces_and_those_it_asks_for() {
+        let trace = |name: &str| Trace {
+            name: name.into(),
+            values: vec![0.0, 1.0],
+        };
+        let mut capture = Capture::new(
+            "trip",
+            Data::Transient {
+                time: vec![0.0, 1.0],
+                traces: ["/in", "/isns", "/other", "/fault"].map(trace).into(),
+            },
+        );
+        capture.inputs = vec!["/in".into()];
+        capture.expectations = vec![Expectation {
+            trace: "/fault".into(),
+            passed: true,
+            message: String::new(),
+            region: Region::Floor {
+                start: 0.0,
+                end: 1.0,
+                limit: 0.0,
+            },
+        }];
+        let shown = |capture: &Capture| {
+            let path = std::path::Path::new("trip");
+            Model::from_capture(path, capture.clone()).shown().to_vec()
+        };
+        assert_eq!(shown(&capture), [true, false, false, true]);
+        capture.shown = vec!["/isns".into()];
+        assert_eq!(shown(&capture), [false, true, false, true]);
     }
 
     #[test]

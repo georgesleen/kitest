@@ -576,19 +576,7 @@ struct PyCapture {
 impl PyCapture {
     /// Attach `check` to `trace`, a SPICE node or schematic net name.
     fn expect(&mut self, trace: &str, check: &PyCheck) -> PyResult<()> {
-        let names = self.inner.trace_names();
-        let resolved = if names.contains(&trace) {
-            trace.to_owned()
-        } else {
-            let key = ::kitest::node_key(trace);
-            if names.contains(&key.as_str()) {
-                key
-            } else {
-                return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                    "capture has no trace {trace}"
-                )));
-            }
-        };
+        let resolved = self.resolve(trace)?;
         let expectations = check.inner.expectations(&resolved);
         if expectations.is_empty() {
             return Err(pyo3::exceptions::PyValueError::new_err(
@@ -599,11 +587,43 @@ impl PyCapture {
         Ok(())
     }
 
+    /// Show `traces`, SPICE nodes or schematic net names, when the capture
+    /// opens, beside its checked traces. Without it, the capture shows its
+    /// inputs that change with time.
+    ///
+    /// Raises `ValueError` for a trace the capture does not have.
+    #[pyo3(signature = (*traces))]
+    fn show(&mut self, traces: Vec<String>) -> PyResult<()> {
+        let resolved = traces
+            .iter()
+            .map(|trace| self.resolve(trace))
+            .collect::<PyResult<Vec<_>>>()?;
+        self.inner.shown.extend(resolved);
+        Ok(())
+    }
+
     /// Save the capture as versioned JSON.
     fn save(&self, path: &str) -> PyResult<()> {
         self.inner.save(Path::new(path)).map_err(|error| {
             pyo3::exceptions::PyOSError::new_err(error.to_string())
         })
+    }
+}
+
+impl PyCapture {
+    /// The capture's own name for `trace`.
+    fn resolve(&self, trace: &str) -> PyResult<String> {
+        let names = self.inner.trace_names();
+        let key = ::kitest::node_key(trace);
+        [trace, &key]
+            .into_iter()
+            .find(|name| names.contains(name))
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(format!(
+                    "capture has no trace {trace}"
+                ))
+            })
     }
 }
 
