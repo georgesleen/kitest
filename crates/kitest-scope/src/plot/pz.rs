@@ -10,7 +10,20 @@ use egui_plot::{
 use kitest_scope::{ComplexPoint, Expectation, PoleZeroTrace, Region};
 use serde_json::{Value as Json, json};
 
-use super::si;
+use super::{si, snap};
+
+const POLE_COLOR: Color32 = Color32::from_rgb(239, 83, 80);
+const ZERO_COLOR: Color32 = Color32::from_rgb(129, 199, 132);
+const CLOSED_LOOP_COLOR: Color32 = Color32::from_rgb(79, 195, 247);
+
+/// One pole or zero on show, with its trace's name.
+#[derive(Clone, Copy)]
+struct Root<'t> {
+    trace: &'t str,
+    kind: &'static str,
+    color: Color32,
+    at: ComplexPoint,
+}
 
 /// An interactive 2D complex s-plane view showing open-loop poles (`×`),
 /// open-loop zeros (`○`), and closed-loop poles (`◆`) in Hz (`s / 2π`).
@@ -132,8 +145,7 @@ impl PzView {
                 ("closed_loop_pole", &trace.closed_loop_poles),
             ] {
                 for p in list {
-                    let f0 = p.re.hypot(p.im);
-                    let zeta = if f0 == 0.0 { 1.0 } else { -p.re / f0 };
+                    let (f0, zeta) = natural(*p);
                     let _ = writeln!(
                         out,
                         "{},{kind},{},{},{f0},{zeta}",
@@ -143,6 +155,40 @@ impl PzView {
             }
         }
         out
+    }
+
+    /// The poles and zeros on show, by trace and then by kind.
+    fn roots<'t>(
+        &'t self,
+        shown: &'t [bool],
+    ) -> impl Iterator<Item = Root<'t>> {
+        let visible = move |index: usize| shown.get(index).copied();
+        self.traces
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| visible(*index).unwrap_or(true))
+            .flat_map(|(_, trace)| {
+                [
+                    ("OL pole (×)", POLE_COLOR, self.show_poles, &trace.poles),
+                    ("OL zero (○)", ZERO_COLOR, self.show_zeros, &trace.zeros),
+                    (
+                        "CL pole",
+                        CLOSED_LOOP_COLOR,
+                        self.show_closed_loop,
+                        &trace.closed_loop_poles,
+                    ),
+                ]
+                .into_iter()
+                .filter(|&(_, _, enabled, _)| enabled)
+                .flat_map(move |(kind, color, _, points)| {
+                    points.iter().map(move |&at| Root {
+                        trace: &trace.name,
+                        kind,
+                        color,
+                        at,
+                    })
+                })
+            })
     }
 
     /// Renders the 2D complex s-plane view into `ui`.
@@ -173,21 +219,21 @@ impl PzView {
                 .checkbox(
                     &mut self.show_poles,
                     egui::RichText::new("Open-loop poles (×)")
-                        .color(Color32::from_rgb(239, 83, 80)),
+                        .color(POLE_COLOR),
                 )
                 .changed();
             changed_vis |= ui
                 .checkbox(
                     &mut self.show_zeros,
                     egui::RichText::new("Open-loop zeros (○)")
-                        .color(Color32::from_rgb(129, 199, 132)),
+                        .color(ZERO_COLOR),
                 )
                 .changed();
             changed_vis |= ui
                 .checkbox(
                     &mut self.show_closed_loop,
                     egui::RichText::new("Closed-loop poles (CL)")
-                        .color(Color32::from_rgb(79, 195, 247)),
+                        .color(CLOSED_LOOP_COLOR),
                 )
                 .changed();
             if ui.button("Fit").clicked() {
@@ -234,6 +280,8 @@ impl PzView {
             .custom_x_axes(vec![x_axis])
             .custom_y_axes(vec![y_axis])
             .allow_boxed_zoom(true)
+            .show_x(false)
+            .show_y(false)
             .show(ui, |plot_ui| {
                 if self.needs_fit {
                     plot_ui.set_plot_bounds(bounds);
@@ -356,9 +404,6 @@ impl PzView {
                 );
 
                 // Plot poles, zeros, and closed-loop poles for every shown trace.
-                let pole_color = Color32::from_rgb(239, 83, 80);
-                let zero_color = Color32::from_rgb(129, 199, 132);
-                let cl_color = Color32::from_rgb(79, 195, 247);
 
                 let x_span = (x_max - x_min).max(1.0);
                 let y_span = (y_max - y_min).max(1.0);
@@ -401,7 +446,7 @@ impl PzView {
                             Points::new(format!("{} poles", trace.name), pts)
                                 .shape(MarkerShape::Cross)
                                 .radius(7.0)
-                                .color(pole_color),
+                                .color(POLE_COLOR),
                         );
                         for p in &trace.poles {
                             place_label(
@@ -410,7 +455,7 @@ impl PzView {
                                 p.im + 0.035 * y_span,
                                 0.055 * y_span,
                                 format_root("p", *p),
-                                pole_color,
+                                POLE_COLOR,
                                 Align2::CENTER_BOTTOM,
                             );
                         }
@@ -423,7 +468,7 @@ impl PzView {
                                 .shape(MarkerShape::Circle)
                                 .filled(false)
                                 .radius(6.5)
-                                .color(zero_color),
+                                .color(ZERO_COLOR),
                         );
                         for z in &trace.zeros {
                             place_label(
@@ -432,7 +477,7 @@ impl PzView {
                                 z.im - 0.035 * y_span,
                                 -0.055 * y_span,
                                 format_root("z", *z),
-                                zero_color,
+                                ZERO_COLOR,
                                 Align2::CENTER_TOP,
                             );
                         }
@@ -452,7 +497,7 @@ impl PzView {
                             )
                             .shape(MarkerShape::Diamond)
                             .radius(6.5)
-                            .color(cl_color),
+                            .color(CLOSED_LOOP_COLOR),
                         );
                         for p in &trace.closed_loop_poles {
                             place_label(
@@ -461,13 +506,40 @@ impl PzView {
                                 p.im + 0.04 * y_span,
                                 0.055 * y_span,
                                 format_root("CL", *p),
-                                cl_color,
+                                CLOSED_LOOP_COLOR,
                                 Align2::CENTER_BOTTOM,
                             );
                         }
                     }
                 }
+
+                let (pointer, reach) = snap::pointer(plot_ui)?;
+                let root = snap::nearest(
+                    self.roots(shown),
+                    |root| [root.at.re, root.at.im],
+                    pointer,
+                    reach,
+                );
+                let [re, im] =
+                    root.map_or(pointer, |root| [root.at.re, root.at.im]);
+                let marker = Color32::from_gray(140);
+                plot_ui.vline(VLine::new("", re).color(marker));
+                plot_ui.hline(HLine::new("", im).color(marker));
+                if root.is_some() {
+                    plot_ui.points(
+                        Points::new("", [re, im])
+                            .color(Color32::WHITE)
+                            .radius(snap::MARKER),
+                    );
+                }
+                Some((root, ComplexPoint { re, im }))
             });
+
+        if let Some((root, at)) = resp.inner
+            && let Some(pointer) = ui.ctx().pointer_latest_pos()
+        {
+            readout(ui, pointer, root, at);
+        }
 
         if resp.response.double_clicked() {
             self.fit(shown);
@@ -489,55 +561,65 @@ impl PzView {
                         ui.strong("f₀");
                         ui.strong("ζ");
                         ui.end_row();
-                        for (idx, trace) in self.traces.iter().enumerate() {
-                            if !shown.get(idx).copied().unwrap_or(true) {
-                                continue;
-                            }
-                            let rows: [(&str, Color32, bool, &[ComplexPoint]);
-                                3] = [
-                                (
-                                    "OL pole (×)",
-                                    Color32::from_rgb(239, 83, 80),
-                                    self.show_poles,
-                                    &trace.poles,
-                                ),
-                                (
-                                    "OL zero (○)",
-                                    Color32::from_rgb(129, 199, 132),
-                                    self.show_zeros,
-                                    &trace.zeros,
-                                ),
-                                (
-                                    "CL pole",
-                                    Color32::from_rgb(79, 195, 247),
-                                    self.show_closed_loop,
-                                    &trace.closed_loop_poles,
-                                ),
-                            ];
-                            for (kind, col, enabled, list) in rows {
-                                if !enabled {
-                                    continue;
-                                }
-                                for p in list {
-                                    let f0 = p.re.hypot(p.im);
-                                    let zeta = if f0 == 0.0 {
-                                        1.0
-                                    } else {
-                                        -p.re / f0
-                                    };
-                                    ui.label(&trace.name);
-                                    ui.colored_label(col, kind);
-                                    ui.label(fmt_hz(p.re));
-                                    ui.label(fmt_hz(p.im));
-                                    ui.label(fmt_hz(f0));
-                                    ui.label(format!("{zeta:.3}"));
-                                    ui.end_row();
-                                }
-                            }
+                        for root in self.roots(shown) {
+                            let (natural, damping) = natural(root.at);
+                            ui.label(root.trace);
+                            ui.colored_label(root.color, root.kind);
+                            ui.label(fmt_hz(root.at.re));
+                            ui.label(fmt_hz(root.at.im));
+                            ui.label(fmt_hz(natural));
+                            ui.label(format!("{damping:.3}"));
+                            ui.end_row();
                         }
                     });
             });
     }
+}
+
+/// Shows `at`, and the pole or zero there if it is one, beside `pointer`.
+fn readout(
+    ui: &egui::Ui,
+    pointer: egui::Pos2,
+    root: Option<Root<'_>>,
+    at: ComplexPoint,
+) {
+    egui::Area::new(egui::Id::new("pz_readout"))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .fixed_pos(pointer + egui::vec2(16.0, 16.0))
+        .show(ui.ctx(), |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                if let Some(root) = root {
+                    ui.colored_label(
+                        root.color,
+                        format!("{} {}", root.trace, root.kind),
+                    );
+                }
+                egui::Grid::new("pz_readout_values").num_columns(2).show(
+                    ui,
+                    |ui| {
+                        let (natural, damping) = natural(at);
+                        for (name, value) in [
+                            ("σ / 2π", fmt_hz(at.re)),
+                            ("jω / 2π", fmt_hz(at.im)),
+                            ("f₀", fmt_hz(natural)),
+                            ("ζ", format!("{damping:.3}")),
+                        ] {
+                            ui.weak(name);
+                            ui.label(value);
+                            ui.end_row();
+                        }
+                    },
+                );
+            });
+        });
+}
+
+/// The natural frequency of a root at `at`, in Hz, and its damping ratio.
+fn natural(at: ComplexPoint) -> (f64, f64) {
+    let root = kitest_measure::ComplexHz::new(at.re, at.im);
+    (root.natural_hz(), root.damping_ratio())
 }
 
 fn fmt_hz(val: f64) -> String {
@@ -555,8 +637,7 @@ fn format_root(tag: &str, p: ComplexPoint) -> String {
 }
 
 fn point_json(p: &ComplexPoint) -> Json {
-    let f0 = p.re.hypot(p.im);
-    let zeta = if f0 == 0.0 { 1.0 } else { -p.re / f0 };
+    let (f0, zeta) = natural(*p);
     json!({
         "re": p.re,
         "im": p.im,

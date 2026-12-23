@@ -3,14 +3,16 @@
 
 use eframe::egui::{self, Align2, PointerButton, Stroke};
 use egui_plot::{
-    AxisHints, Line, LineStyle, Plot, PlotPoint, PlotPoints, PlotUi, Polygon,
-    Text, VLine, uniform_grid_spacer,
+    AxisHints, Line, LineStyle, Plot, PlotPoint, PlotPoints, PlotUi, Points,
+    Polygon, Text, VLine, uniform_grid_spacer,
 };
 
 use super::measure::{Measurement, Value};
 use super::view::Link;
 use super::window::{Window, Y_GRID_LINES, Y_MARGIN};
-use super::{Channel, Colors, Quantity, Unit, axis, decade_grid, decimate};
+use super::{
+    Channel, Colors, Quantity, Unit, axis, decade_grid, decimate, snap,
+};
 
 /// The x zoom exponent per point of scroll.
 const ZOOM_PER_POINT: f64 = 1.0 / 200.0;
@@ -266,7 +268,8 @@ impl Pane {
 
         let mut actions = Vec::new();
         let response = plot.show(ui, |plot_ui| {
-            self.navigate(plot_ui, index, link, &mut actions);
+            let snapped = self.snapped(plot_ui, shared);
+            self.navigate(plot_ui, index, link, snapped, &mut actions);
             plot_ui.set_plot_bounds_x(link.x.range());
             plot_ui.set_plot_bounds_y(self.y.range());
             for (reference, trace) in
@@ -573,9 +576,9 @@ impl Pane {
                     );
                 }
             }
-            let hovered = plot_ui
+            let hovered = snapped.or(plot_ui
                 .pointer_coordinate()
-                .filter(|_| plot_ui.response().hovered());
+                .filter(|_| plot_ui.response().hovered()));
             if let (Some(start), Some(end)) =
                 (self.box_start, plot_ui.pointer_coordinate())
             {
@@ -593,6 +596,13 @@ impl Pane {
             } else if let Some(at) = hovered.map(|point| point.x).or(link.hover)
             {
                 plot_ui.vline(VLine::new("", at).color(marker));
+                if let Some(point) = snapped {
+                    plot_ui.points(
+                        Points::new("", [point.x, point.y])
+                            .color(threshold_color)
+                            .radius(snap::MARKER),
+                    );
+                }
             }
             hovered
         });
@@ -624,6 +634,7 @@ impl Pane {
         plot_ui: &mut PlotUi<'_>,
         index: usize,
         link: &Link,
+        snapped: Option<PlotPoint>,
         actions: &mut Vec<Action>,
     ) {
         let response = plot_ui.response().clone();
@@ -647,9 +658,10 @@ impl Pane {
             x.zoom((f64::from(scroll) * ZOOM_PER_POINT).exp(), pointer.x);
             y.zoom(f64::from(zoom), pointer.y);
             if key_a || key_b {
+                let at = snapped.unwrap_or(pointer).x;
                 actions.push(Action::Cursors {
-                    a: if key_a { Some(pointer.x) } else { link.a },
-                    b: if key_b { Some(pointer.x) } else { link.b },
+                    a: if key_a { Some(at) } else { link.a },
+                    b: if key_b { Some(at) } else { link.b },
                 });
             }
         }
@@ -684,6 +696,25 @@ impl Pane {
         if response.double_clicked() {
             actions.push(Action::Fit);
         }
+    }
+
+    /// The crossing of two shown lines that the pointer is close to.
+    fn snapped(
+        &self,
+        plot_ui: &PlotUi<'_>,
+        shared: &Shared<'_>,
+    ) -> Option<PlotPoint> {
+        let (pointer, reach) = snap::pointer(plot_ui)?;
+        let curves: Vec<_> = self
+            .shown_channels(shared.channels, shared.shown)
+            .map(Channel::curve)
+            .collect();
+        let levels = self
+            .quantity
+            .threshold
+            .map_or_else(Vec::new, |level| level.within(self.y.range()));
+        snap::crossing(&curves, &levels, pointer, reach)
+            .map(|[x, y]| PlotPoint::new(x, y))
     }
 
     /// Draws a phase margin check: its crossover, and in a phase pane the

@@ -7,6 +7,7 @@ mod measure;
 mod pane;
 pub mod pz;
 mod si;
+mod snap;
 pub mod time;
 mod view;
 mod window;
