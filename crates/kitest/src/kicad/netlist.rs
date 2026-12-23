@@ -9,6 +9,7 @@ use super::node::node_names;
 use super::thermistor::Temperatures;
 use super::{Component, Design};
 use crate::ModelLibrary;
+use crate::part::END_OF_PARTS;
 
 /// First line of every netlist, which ngspice reads as the title.
 const TITLE: &str = "* kitest netlist";
@@ -16,7 +17,8 @@ const TITLE: &str = "* kitest netlist";
 /// A design written as a SPICE netlist body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Netlist {
-    /// A title line, one element line per simulated part, then model cards.
+    /// A title line, a label comment and the element lines of each simulated
+    /// part, then model cards.
     pub text: String,
     /// Parts simulated on a default model because no library covers them.
     pub defaulted: Vec<String>,
@@ -99,6 +101,7 @@ impl Design {
             }) else {
                 continue;
             };
+            lines.push(component.label().comment());
             lines.push(element.line);
             if element.defaulted {
                 defaulted.push(component.reference.clone());
@@ -134,6 +137,7 @@ impl Design {
             return Err(NetlistError::Parts(errors));
         }
 
+        lines.push(END_OF_PARTS.to_owned());
         lines.extend(cards.into_iter().map(Cow::into_owned));
         Ok(Netlist {
             text: lines.join("\n"),
@@ -451,7 +455,7 @@ mod tests {
             .text
             .lines()
             .skip(1)
-            .filter(|line| !line.starts_with('.') && !line.starts_with('+'))
+            .filter(|line| !line.starts_with(['.', '+', '*']))
             .collect()
     }
 
@@ -461,6 +465,14 @@ mod tests {
         let netlist = design.netlist(&[]).expect("builds");
         assert_eq!(netlist.text.lines().next(), Some(TITLE));
         assert_eq!(element_lines(&netlist), ["R1 a 0 1e3"]);
+    }
+
+    #[test]
+    fn each_part_is_labelled_before_its_elements() {
+        let design = design(vec![component("R1", "1k", "R", &["a", "0"])]);
+        let netlist = design.netlist(&[]).expect("builds");
+        let lines: Vec<&str> = netlist.text.lines().skip(1).collect();
+        assert_eq!(lines, ["* part: R1 | / | 1k", "R1 a 0 1e3", END_OF_PARTS]);
     }
 
     #[test]

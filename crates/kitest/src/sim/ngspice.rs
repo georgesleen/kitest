@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use super::deck::{Deck, Location};
+use super::diagnosis::{abort, last_iteration, overflows, singular_nodes};
 use super::exit_reason;
 use super::raw::{self, RawTable};
 use crate::stimulus::{AcSupply, inject, inject_tran, injected};
@@ -9,8 +11,22 @@ use crate::{
     Ac, Backend, DcSupply, OperatingPoint, Spectra, Tran, TranSource, Transient,
 };
 
-/// The start of the ngspice warning that names a node with no DC solution.
-const SINGULAR_WARNING: &str = "singular matrix:  check node ";
+/// Makes a missing operating point a failure. ngspice otherwise ends its search
+/// with a 10 us transient, and reports the state it reaches as the solution.
+const NO_TRANSIENT_FALLBACK: &str = "optran 1 1 1 0 0 0";
+
+/// Settles currents to 100 pA, not ngspice's 1 pA. Rounding alone leaves more
+/// than 1 pA in the milliohm resistances of a power MOSFET at 20 V.
+const CURRENT_TOLERANCE: &str = ".option abstol=1e-10";
+
+/// How long a start-up runs before its end state is tried as an operating
+/// point, in seconds, shortest first.
+const START_UP_SECONDS: [f64; 3] = [20e-3, 1.0, 20.0];
+/// Points printed over a start-up, which also bound its time step.
+const START_UP_POINTS: f64 = 50.0;
+/// Makes a start-up take time steps that its error estimate supports. The
+/// default lets a step overrun the instant a regulator switches on.
+const START_UP_OPTIONS: &str = ".option trtol=1";
 
 pub struct Ngspice {
     binary: String,
@@ -33,7 +49,7 @@ impl Backend for Ngspice {
         supplies: &[DcSupply],
     ) -> Result<OperatingPoint, NgspiceError> {
         let deck = inject(netlist, supplies);
-        Ok(operating_point(self.run_raw(&deck, "op")?)?
+        Ok(operating_point(self.run_from_dc(&deck, "op")?)?
             .with_supplies(injected(supplies)))
     }
 
@@ -60,7 +76,7 @@ impl Backend for Ngspice {
         params: Ac,
     ) -> Result<Spectra, NgspiceError> {
         let deck = inject(netlist, supplies);
-        spectra(self.run_raw(&deck, &ac_command(&params))?)
+        spectra(self.run_from_dc(&deck, &ac_command(&params))?)
     }
 }
 
@@ -68,6 +84,46 @@ impl Ngspice {
     /// The program this backend launches.
     pub(super) fn binary(&self) -> &str {
         &self.binary
+    }
+
+    /// Run a directive that needs the DC operating point of `netlist`,
+    /// finding that point from a simulated start-up if it has to.
+    fn run_from_dc(
+        &self,
+        netlist: &str,
+        directive: &str,
+    ) -> Result<RawTable, NgspiceError> {
+        let failure = match self.run_raw(netlist, directive) {
+            Err(failure @ NgspiceError::NoConvergence { .. }) => failure,
+            other => return other,
+        };
+        START_UP_SECONDS
+            .iter()
+            .find_map(|seconds| {
+                let guess = self.start_up(netlist, *seconds).ok()?;
+                self.run_raw(&format!("{netlist}\n{guess}"), directive).ok()
+            })
+            .ok_or(failure)
+    }
+
+    /// The node voltages `seconds` after every supply of `netlist` steps on
+    /// with its capacitors empty, as the first guess of a DC solution.
+    fn start_up(
+        &self,
+        netlist: &str,
+        seconds: f64,
+    ) -> Result<String, NgspiceError> {
+        let step = seconds / START_UP_POINTS;
+        let table = self.run_raw(
+            &format!("{netlist}\n{START_UP_OPTIONS}"),
+            &format!("tran {step} {seconds} uic"),
+        )?;
+        let voltages =
+            raw::last_voltages(table).map_err(NgspiceError::Parse)?;
+        Ok(voltages
+            .iter()
+            .map(|(node, volts)| format!(".nodeset v({node})={volts:e}\n"))
+            .collect())
     }
 
     /// Run one `.control` directive and parse the raw file it writes.
@@ -90,21 +146,81 @@ impl Ngspice {
             .map_err(|source| spawn_error(&self.binary, source))?;
 
         let stderr = String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let solved = output.status.success();
+        if let Some(failure) = unsolved(netlist, solved, &stderr, &stdout) {
+            return Err(failure);
+        }
+        if !solved {
             return Err(NgspiceError::Exec {
                 code: output.status.code(),
                 stderr: stderr.into_owned(),
             });
-        }
-        let floating = singular_nodes(&stderr);
-        if !floating.is_empty() {
-            return Err(NgspiceError::Floating { nodes: floating });
         }
 
         let raw =
             std::fs::read_to_string(&raw_path).map_err(NgspiceError::Io)?;
         parse_table(&raw)
     }
+}
+
+/// Why `netlist` has no solution, if that is what ngspice printed.
+///
+/// A singular matrix that ngspice recovered from, so that it `solved` the
+/// circuit, matters only if a node floats.
+fn unsolved(
+    netlist: &str,
+    solved: bool,
+    stderr: &str,
+    stdout: &str,
+) -> Option<NgspiceError> {
+    let singular = singular_nodes(stderr);
+    let abort = abort(stderr);
+    if singular.is_empty() && abort.is_none() {
+        return None;
+    }
+    let deck = Deck::read(netlist);
+    let floating: Vec<Location> = singular
+        .iter()
+        .filter(|name| deck.floats(name))
+        .map(|name| deck.locate(name))
+        .collect();
+    if !floating.is_empty() {
+        return Some(NgspiceError::Floating { nodes: floating });
+    }
+    match abort {
+        Some(abort) => Some(NgspiceError::NoConvergence {
+            time: abort.time,
+            at: suspects(&deck, abort.blamed, stderr, stdout),
+        }),
+        None if solved => None,
+        None => Some(NgspiceError::Singular {
+            nodes: singular.iter().map(|name| deck.locate(name)).collect(),
+        }),
+    }
+}
+
+/// Where to look for what kept `deck` from converging, best evidence first.
+///
+/// ngspice blames the first element it evaluates once a value is not a number,
+/// so `blamed` counts only while every value is one.
+fn suspects(
+    deck: &Deck,
+    blamed: Option<String>,
+    stderr: &str,
+    stdout: &str,
+) -> Vec<Location> {
+    let last = last_iteration(stdout);
+    let mut suspects: Vec<Location> = overflows(stderr)
+        .into_iter()
+        .chain(blamed.filter(|_| !last.not_a_number))
+        .map(|name| deck.locate(&name))
+        .collect();
+    suspects.dedup();
+    if suspects.is_empty() && !last.not_a_number {
+        suspects = deck.owners(&last.unsettled);
+    }
+    suspects
 }
 
 /// Classify a failure to launch the ngspice `program`.
@@ -144,34 +260,66 @@ pub enum NgspiceError {
     #[error("ngspice failed ({}):\n{stderr}", exit_reason(*code))]
     Exec { code: Option<i32>, stderr: String },
 
+    /// Nodes that the netlist gives no DC path to ground.
     #[error(
         "the circuit has no DC solution: no DC path to ground from {}; drive \
-         these nodes from the test, or connect them in the schematic",
-        nodes.join(", ")
+         each node from the test, or connect it in the schematic",
+        list(nodes)
     )]
-    Floating { nodes: Vec<String> },
+    Floating { nodes: Vec<Location> },
+
+    /// Nodes that no DC solution fixes, though the netlist connects them.
+    #[error(
+        "the circuit has no unique DC solution at {}; no connection \
+         is missing, so look for a model there that leaves the node \
+         undriven, and drive the node from the test",
+        list(nodes)
+    )]
+    Singular { nodes: Vec<Location> },
+
+    /// The solver found no solution that satisfies every model.
+    #[error("{}", no_convergence(*time, at))]
+    NoConvergence {
+        /// Seconds into a transient, or `None` at the operating point.
+        time: Option<f64>,
+        /// Where to look first, which can be next to the cause.
+        at: Vec<Location>,
+    },
 
     #[error("could not parse ngspice rawfile: {0}")]
     Parse(String),
 }
 
-/// Each node ngspice names in a singular-matrix warning, once, in order.
-fn singular_nodes(stderr: &str) -> Vec<String> {
-    let mut nodes: Vec<String> = Vec::new();
-    for line in stderr.lines() {
-        if let Some((_, node)) = line.split_once(SINGULAR_WARNING) {
-            let node = node.trim().to_owned();
-            if !nodes.contains(&node) {
-                nodes.push(node);
-            }
-        }
-    }
-    nodes
+/// `locations` as one clause of a message.
+fn list(locations: &[Location]) -> String {
+    let texts: Vec<String> =
+        locations.iter().map(Location::to_string).collect();
+    texts.join("; ")
 }
 
+fn no_convergence(time: Option<f64>, at: &[Location]) -> String {
+    let what = match time {
+        Some(seconds) => {
+            format!("the transient did not converge at {seconds:.4e} s")
+        }
+        None => "the circuit's operating point did not converge".to_owned(),
+    };
+    let place = if at.is_empty() {
+        "Suspect a model with a step or a latch".to_owned()
+    } else {
+        format!("Look for a step or a latch in the models at {}", list(at))
+    };
+    format!("{what}. {place}")
+}
+
+/// `netlist` with kitest's solver settings and a control block that runs
+/// `directive`. An `.option` line of the netlist overrides kitest's.
 fn build_deck(netlist: &str, directive: &str, raw_path: &Path) -> String {
+    let (title, body) = netlist.split_once('\n').unwrap_or((netlist, ""));
     format!(
-        "{netlist}\n.control\n{directive}\nset filetype=ascii\nwrite {raw}\n.endc\n.end\n",
+        "{title}\n{CURRENT_TOLERANCE}\n{body}\n.control\n\
+         {NO_TRANSIENT_FALLBACK}\n{directive}\nset filetype=ascii\n\
+         write {raw}\n.endc\n.end\n",
         raw = raw_path.display(),
     )
 }
@@ -374,7 +522,8 @@ Values:
     fn build_deck_wraps_netlist() {
         let deck =
             build_deck("* t\nv1 a 0 dc 1\n", "op", Path::new("/tmp/out.raw"));
-        assert!(deck.contains("* t\nv1 a 0 dc 1\n"));
+        assert!(deck.starts_with("* t\n"));
+        assert!(deck.contains("\nv1 a 0 dc 1\n"));
         assert!(deck.contains("\nop\n"));
         assert!(deck.contains("\nset filetype=ascii\n"));
         assert!(deck.contains("\nwrite /tmp/out.raw\n"));
@@ -405,13 +554,72 @@ Values:
         assert!(!message.contains("Some("), "{message}");
     }
 
+    /// U3's model steps as its own output crosses 1 V, so it has no solution.
+    const STEP: &str = "* step\n\
+        * part: U3 | /Buck/ | TPS54160\n\
+        XU3 in 0 stepped\n\
+        * end of parts\n\
+        .subckt stepped p g\n\
+        B_lat x g V = v(p) > 2 ? (v(x) > 1 ? 0 : 3) : 0\n\
+        R1 x g 1k\n\
+        .ends\n";
+
     #[test]
-    fn singular_matrix_warnings_name_each_floating_node_once() {
-        let stderr = "Warning: singular matrix:  check node /a\n\n\
-                      Note: Starting dynamic gmin stepping\n\
-                      Warning: singular matrix:  check node /a\n\
-                      Warning: singular matrix:  check node b\n";
-        assert_eq!(singular_nodes(stderr), ["/a", "b"]);
-        assert!(singular_nodes("Note: Starting source stepping\n").is_empty());
+    fn a_singular_node_the_netlist_connects_is_not_called_floating() {
+        let stderr = "Warning: singular matrix:  check node in\n";
+        let error = unsolved(STEP, false, stderr, "").expect("reported");
+        assert!(matches!(error, NgspiceError::Singular { .. }), "{error}");
+        let message = error.to_string();
+        assert!(message.contains("U3 (TPS54160, sheet Buck)"), "{message}");
+    }
+
+    #[test]
+    fn a_singular_node_ngspice_recovered_from_is_no_failure() {
+        let stderr = "Warning: singular matrix:  check node in\n";
+        assert!(unsolved(STEP, true, stderr, "").is_none());
+    }
+
+    #[test]
+    fn a_convergence_failure_names_the_part_and_the_time() {
+        let stderr = "doAnalyses: TRAN:  Timestep too small; time = 0.0004, \
+                      timestep = 1.25e-18: trouble with node \"xu3.x\"\n";
+        let message = unsolved(STEP, false, stderr, "")
+            .expect("reported")
+            .to_string();
+        assert!(message.contains("4.0000e-4 s"), "{message}");
+        assert!(
+            message.contains("U3 (TPS54160, sheet Buck), at x in its model"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn blame_laid_on_a_value_that_is_not_a_number_is_dropped() {
+        let stderr = "Error: 9e+156, 2 out of range for ^\n    \
+                      in line b.xu3.b_lat\n\
+                      doAnalyses: OP:  Timestep too small; \
+                      trouble with node \"in\"\n";
+        let stdout = "Last Node Voltages\nin  -nan  -nan\n";
+        let message =
+            unsolved(STEP, false, stderr, stdout).unwrap().to_string();
+        assert!(message.contains("at b_lat in its model"), "{message}");
+        assert!(!message.contains("node in"), "{message}");
+    }
+
+    #[test]
+    fn a_floating_node_explains_a_failure_to_converge() {
+        let netlist = "* island\nR1 a b 1k\nXU3 in 0 stepped\n";
+        let stderr = "Warning: singular matrix:  check node b\n\
+                      doAnalyses: OP:  Timestep too small; \
+                      trouble with node \"in\"\n";
+        let error = unsolved(netlist, false, stderr, "").expect("reported");
+        assert!(matches!(error, NgspiceError::Floating { .. }), "{error}");
+    }
+
+    #[test]
+    fn other_failures_are_left_to_the_exit_status() {
+        assert!(
+            unsolved(STEP, false, "Error: unknown subckt: xu3\n", "").is_none()
+        );
     }
 }

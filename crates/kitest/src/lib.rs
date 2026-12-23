@@ -6,6 +6,7 @@ mod config;
 mod directives;
 mod kicad;
 mod models;
+mod part;
 mod sim;
 mod stimulus;
 
@@ -33,7 +34,7 @@ pub use kitest_scope::{
 };
 pub use models::{ModelEntry, ModelError, ModelKind, ModelLibrary};
 pub use sim::{
-    Backend, Drive, Ltspice, LtspiceError, Ngspice, NgspiceError, Session,
-    SessionError,
+    Backend, Drive, Location, Ltspice, LtspiceError, Ngspice, NgspiceError,
+    Session, SessionError,
 };
 pub use stimulus::{AcSupply, DcSupply, Pulse, Sin, TranSource};

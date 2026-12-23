@@ -89,16 +89,32 @@ FAIL COLPITTS_OUT (PRB1, /OUT) at VCC=0 V: no oscillation: 283.2496 µV amplitud
 
 ### A floating node
 
-A node with no DC path to ground has no operating point. ngspice then
-falls back to an estimate that can be wrong, so kitest stops the run and
-names each such node:
+A node with no DC path to ground has no operating point, so kitest stops the
+run and names each such node with the parts on it:
 
 ```text
-error: the circuit has no DC solution: no DC path to ground from /rc_pwm; drive these nodes from the test, or connect them in the schematic
+error: the circuit has no DC solution: no DC path to ground from node /RC_PWM, on R91 (1k); drive each node from the test, or connect it in the schematic
 ```
 
 A sheet tested on its own often shows this on an input that another sheet
 drives. A Python test drives that net with a supply.
+
+### No convergence
+
+When ngspice finds no DC operating point directly, kitest simulates the
+circuit from power-up and solves again from the state it settles to. The
+result is always a DC solution, never the start-up's own end state. In a
+circuit with more than one stable state, it is the state that power-up
+reaches.
+
+If that fails too, kitest names the parts to look at first:
+
+```text
+error: the circuit's operating point did not converge. Look for a step or a latch in the models at U10 (TPS54160, sheet 5V Buck), at b_uvlo in its model
+```
+
+A model with an abrupt step, such as an undervoltage lockout written as
+`V(in) > 3 ? 1 : 0`, is the usual cause. Write the step as a `tanh`.
 
 ## --show
 

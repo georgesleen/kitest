@@ -141,3 +141,11 @@ def test_an_unknown_sheet_lists_the_sheets():
 def test_include_takes_sheet_names_as_a_list():
     with pytest.raises(ValueError, match=r'\["Load"\]'):
         kitest.export_design(str(HIERARCHY_SCH), include="Load")
+
+
+def test_a_floating_node_names_the_parts_on_it():
+    netlist = "* t\n* part: R7 | /Sense/ | 1k\nR7 a b 1k\n* end of parts"
+    with pytest.raises(
+        kitest.SimulationError, match=r"R7 \(1k, sheet Sense\)"
+    ):
+        kitest.Ngspice().run_op(netlist, [])

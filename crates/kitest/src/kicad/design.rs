@@ -2,6 +2,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::part::PartLabel;
+
 /// Everything kitest reads from a schematic, merged from the `kicadxml`
 /// export and the schematic files themselves.
 #[derive(Debug, Clone, PartialEq)]
@@ -50,6 +52,17 @@ pub struct Component {
     pub sheet: String,
     pub excluded_from_sim: bool,
     pub dnp: bool,
+}
+
+impl Component {
+    /// The part as a netlist and its error messages name it.
+    pub(crate) fn label(&self) -> PartLabel {
+        PartLabel {
+            reference: self.reference.clone(),
+            value: self.value.clone(),
+            sheet: self.sheet.clone(),
+        }
+    }
 }
 
 /// A symbol's library and name, as in `Transistor_BJT:2N3904`.

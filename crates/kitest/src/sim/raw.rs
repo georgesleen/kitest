@@ -129,6 +129,17 @@ pub(super) fn operating_point(
     Ok(OperatingPoint::new(voltages, branches))
 }
 
+/// The voltage of each node at the last point of a raw file.
+pub(super) fn last_voltages(
+    table: RawTable,
+) -> Result<Vec<(String, f64)>, String> {
+    let columns = real_columns(table.columns, "transient")?;
+    Ok(columns
+        .iter()
+        .filter_map(|(var, series)| Some((node_name(var)?, *series.last()?)))
+        .collect())
+}
+
 /// Interpret a raw file as a transient run: a `time` axis plus node series.
 pub(super) fn transient(table: RawTable) -> Result<Transient, String> {
     expect_plotname(&table, PLOTNAME_TRAN)?;
