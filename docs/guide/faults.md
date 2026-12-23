@@ -16,7 +16,7 @@ nothing. Case does not matter in `open` and `short`.
 
 A fault applies to any simulated part: a modelled part, a passive, a button
 or jumper, or a thermistor. An open or shorted part has no model, so a test
-cannot also set its position or temperature. A bridged part keeps both.
+cannot also set its position, temperature or value. A bridged part keeps them.
 
 ## Injecting faults in Python
 
@@ -50,7 +50,8 @@ kitest rejects these and names the part:
 
 - A fault on a reference that is not a simulated part.
 - A bridge to a pin that the part does not have.
-- An open or shorted part that also has a position or a temperature.
+- An open or shorted part that also has a position, a temperature or a
+  deviation.
 
 In Python, a fault that is not `open`, `short` or pin groups raises
 `ValueError`.

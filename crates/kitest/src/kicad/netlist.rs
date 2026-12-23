@@ -1,6 +1,7 @@
 //! Writing a design out as a SPICE netlist body with models bound.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use super::actuator::Positions;
 use super::element::element;
@@ -45,7 +46,13 @@ pub struct PartSettings {
     pub temperatures: Temperatures,
     /// Faults; a part left out is intact.
     pub faults: Faults,
+    /// Deviations of passive values; a part left out is at its Value.
+    pub deviations: Deviations,
 }
+
+/// How far each resistor, capacitor or inductor is from its Value, by
+/// reference, as a fraction: `0.01` is 1 % above.
+pub type Deviations = BTreeMap<String, f64>;
 
 impl Design {
     /// The design as a SPICE netlist body, with models bound, every
@@ -133,6 +140,11 @@ impl Design {
                 reference: reference.clone(),
             }
         }));
+        errors.extend(settings.deviations.keys().filter(absent).map(
+            |reference| NetlistError::NotAPassive {
+                reference: reference.clone(),
+            },
+        ));
         if !errors.is_empty() {
             return Err(NetlistError::Parts(errors));
         }
@@ -304,14 +316,27 @@ pub enum NetlistError {
     NotAThermistor { reference: String },
 
     #[error(
+        "{reference} is not a part whose value a test deviates: deviations \
+         apply to a simulated resistor, capacitor or inductor with no \
+         Sim.Library"
+    )]
+    NotAPassive { reference: String },
+
+    #[error(
+        "{reference} has a deviation of {deviation}; give a fraction above \
+         -1, such as 0.01 for 1 % above its Value"
+    )]
+    BadDeviation { reference: String, deviation: f64 },
+
+    #[error(
         "{reference} has no simulated part to fault: it is not in the \
          schematic, or it is excluded from simulation or not placed"
     )]
     NotSimulated { reference: String },
 
     #[error(
-        "{reference} is open or shorted, so it has no position or \
-         temperature to set"
+        "{reference} is open or shorted, so it has no position, \
+         temperature or value to set"
     )]
     FaultConflict { reference: String },
 
@@ -664,6 +689,7 @@ mod tests {
                 ("SW1".to_owned(), Fault::Open),
                 ("U9".to_owned(), Fault::Open),
             ]),
+            ..PartSettings::default()
         };
         let Err(NetlistError::Parts(errors)) =
             design.netlist_with(&[], &settings)
@@ -679,5 +705,76 @@ mod tests {
             })
             .collect();
         assert_eq!(found, ["TH1", "SW1", "U9"]);
+    }
+
+    fn deviating(deviations: &[(&str, f64)]) -> PartSettings {
+        PartSettings {
+            deviations: deviations
+                .iter()
+                .map(|(reference, deviation)| {
+                    ((*reference).to_owned(), *deviation)
+                })
+                .collect(),
+            ..PartSettings::default()
+        }
+    }
+
+    #[test]
+    fn a_deviation_scales_only_the_passive_it_names() {
+        let design = design(vec![
+            component("R1", "10k", "R", &["a", "b"]),
+            component("R2", "10k", "R", &["b", "0"]),
+            component("C1", "100n", "R", &["b", "0"]),
+        ]);
+        let settings = deviating(&[("R1", 0.01), ("C1", -0.2)]);
+        let netlist = design.netlist_with(&[], &settings).expect("builds");
+        let values: Vec<f64> = element_lines(&netlist)
+            .iter()
+            .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
+            .collect();
+        for (value, expected) in values.iter().zip([10.1e3, 10e3, 80e-9]) {
+            assert!((value / expected - 1.0).abs() < 1e-12, "{values:?}");
+        }
+    }
+
+    #[test]
+    fn a_deviation_on_a_part_with_no_value_is_rejected() {
+        let design = design(vec![
+            component("SW1", "button", "SW_Push", &["a", "0"]),
+            component("R1", "10k", "R", &["a", "0"]),
+        ]);
+        let settings = deviating(&[("SW1", 0.01), ("R9", 0.01)]);
+        let Err(NetlistError::Parts(errors)) =
+            design.netlist_with(&[], &settings)
+        else {
+            panic!("expected part errors");
+        };
+        assert!(
+            errors
+                .iter()
+                .all(|error| matches!(error, NetlistError::NotAPassive { .. }))
+        );
+        assert_eq!(errors.len(), 2);
+    }
+
+    #[test]
+    fn a_deviation_that_leaves_no_value_is_rejected() {
+        let design = design(vec![component("R1", "10k", "R", &["a", "0"])]);
+        for deviation in [-1.0, -1.5, f64::NAN, f64::INFINITY] {
+            let settings = deviating(&[("R1", deviation)]);
+            let error = design.netlist_with(&[], &settings).unwrap_err();
+            assert!(error.to_string().contains("deviation"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_open_part_with_a_deviation_is_rejected() {
+        let design = design(vec![component("R1", "10k", "R", &["a", "0"])]);
+        let settings = PartSettings {
+            faults: Faults::from([("R1".to_owned(), Fault::Open)]),
+            ..deviating(&[("R1", 0.01)])
+        };
+        let error = design.netlist_with(&[], &settings).unwrap_err();
+        assert!(error.to_string().contains("open or shorted"), "{error}");
     }
 }

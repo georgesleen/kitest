@@ -26,7 +26,9 @@ pub use design::{
     Component, Design, LibraryId, LibraryPart, LibraryPin, Net, Node, PinKind,
 };
 pub use fault::{Fault, FaultError, Faults};
-pub use netlist::{Netlist, NetlistError, PartSettings, Transistor};
+pub use netlist::{
+    Deviations, Netlist, NetlistError, PartSettings, Transistor,
+};
 pub(crate) use node::node_name;
 pub use probe::{Probe, ProbeError, ProbeProblem};
 pub(crate) use rail::{is_ground, is_spice_ground};

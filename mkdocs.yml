@@ -51,6 +51,7 @@ nav:
       - Buttons, switches and jumpers: guide/actuators.md
       - Thermistors: guide/thermistors.md
       - Faults: guide/faults.md
+      - Part tolerances: guide/tolerances.md
       - The kitest command: guide/cli.md
   - Reference:
       - Python API: reference/python.md

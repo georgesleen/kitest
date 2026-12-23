@@ -37,6 +37,8 @@ exposes the same engine to Python as the `kitest` package.
   temperatures.
 - [Faults](guide/faults.md) tells how a test opens, shorts or bridges a
   part.
+- [Part tolerances](guide/tolerances.md) tells how a test moves passives to
+  their limits.
 - [The kitest command](guide/cli.md) covers the output, the exit codes,
   `--show`, and how to read a failure.
 - The [Python API](reference/python.md) and the [Rust API](reference/rust.md)

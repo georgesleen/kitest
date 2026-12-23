@@ -27,6 +27,8 @@ cargo run -p kitest -- examples/kicad/colpitts
   test.
 - [Faults](docs/guide/faults.md): open, short or bridge a part from a
   test.
+- [Part tolerances](docs/guide/tolerances.md): move passives to their
+  limits from a test.
 - How a ticket goes from claim to merge: [docs/workflow.md](docs/workflow.md)
 - [Probe Expect fields](docs/expect.md): DC and oscillation checks, tolerances,
   swing and harmonic-distortion limits, and simulation limits.
