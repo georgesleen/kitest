@@ -578,6 +578,7 @@ impl Pane {
     ) {
         let response = plot_ui.response().clone();
         let pointer = plot_ui.pointer_coordinate();
+        let typing = plot_ui.ctx().text_edit_focused();
         let (scroll, zoom, command, press, key_a, key_b) =
             plot_ui.ctx().input(|input| {
                 (
@@ -585,8 +586,8 @@ impl Pane {
                     input.zoom_delta(),
                     input.modifiers.command,
                     input.pointer.press_origin(),
-                    input.key_pressed(egui::Key::A),
-                    input.key_pressed(egui::Key::B),
+                    !typing && input.key_pressed(egui::Key::A),
+                    !typing && input.key_pressed(egui::Key::B),
                 )
             });
         let (mut x, mut y) = (link.x, self.y);
@@ -687,46 +688,10 @@ impl Pane {
         shared: &Shared<'_>,
         actions: &mut Vec<Action>,
     ) {
-        let mut draw_channel_menu = |ui: &mut egui::Ui, channel: usize| {
-            ui.menu_button(shared.channels[channel].name.as_str(), |ui| {
-                if self.channels.len() > 1
-                    && ui.button("Move to a new pane").clicked()
-                {
-                    actions.push(Action::Move { channel, to: None });
-                    ui.close();
-                }
-                for (other, &quantity) in shared.panes.iter().enumerate() {
-                    if other != index
-                        && quantity == self.quantity
-                        && ui
-                            .button(format!("Move to pane {}", other + 1))
-                            .clicked()
-                    {
-                        actions.push(Action::Move {
-                            channel,
-                            to: Some(other),
-                        });
-                        ui.close();
-                    }
-                }
-            });
-        };
-        let mut internal = Vec::new();
-        for &channel in &self.channels {
-            if super::is_internal_trace(&shared.channels[channel].name) {
-                internal.push(channel);
-            } else {
-                draw_channel_menu(ui, channel);
-            }
+        if ui.button("Fit").clicked() {
+            actions.push(Action::Fit);
+            ui.close();
         }
-        if !internal.is_empty() {
-            ui.menu_button(format!("Internal ({})", internal.len()), |ui| {
-                for channel in internal {
-                    draw_channel_menu(ui, channel);
-                }
-            });
-        }
-        ui.separator();
         ui.menu_button("Measurements", |ui| {
             for &measurement in self.quantity.measurements {
                 let mut on = self.measurements.contains(&measurement);
@@ -749,9 +714,38 @@ impl Pane {
         {
             actions.push(Action::Harmonics { shown: on });
         }
-        if ui.button("Fit").clicked() {
-            actions.push(Action::Fit);
-            ui.close();
+        let shown: Vec<usize> = self
+            .channels
+            .iter()
+            .copied()
+            .filter(|&channel| shared.shown[shared.channels[channel].trace])
+            .collect();
+        if !shown.is_empty() {
+            ui.separator();
+        }
+        for channel in shown {
+            ui.menu_button(shared.channels[channel].name.as_str(), |ui| {
+                if self.channels.len() > 1
+                    && ui.button("Move to a new pane").clicked()
+                {
+                    actions.push(Action::Move { channel, to: None });
+                    ui.close();
+                }
+                for (other, &quantity) in shared.panes.iter().enumerate() {
+                    if other != index
+                        && quantity == self.quantity
+                        && ui
+                            .button(format!("Move to pane {}", other + 1))
+                            .clicked()
+                    {
+                        actions.push(Action::Move {
+                            channel,
+                            to: Some(other),
+                        });
+                        ui.close();
+                    }
+                }
+            });
         }
     }
 

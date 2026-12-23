@@ -29,6 +29,10 @@ pub struct Capture {
     /// Time-varying stimulus nodes that drove the run, if any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inputs: Vec<String>,
+    /// Traces to show when the capture opens, beside those checked. The
+    /// inputs are shown when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<String>,
 }
 
 /// A capture's traces over its axis.
@@ -163,6 +167,7 @@ impl Capture {
             data,
             expectations: Vec::new(),
             inputs: Vec::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -226,7 +231,7 @@ impl Capture {
     }
 
     /// Every trace has one value per point of the axis, and every expectation
-    /// names a trace.
+    /// and shown name is a trace.
     fn check(&self) -> Result<(), FileError> {
         let short = |name: &str, len: usize, axis: usize| {
             (len != axis).then(|| FileError::Length {
@@ -255,11 +260,11 @@ impl Capture {
         match self
             .expectations
             .iter()
-            .find(|expectation| !names.contains(&expectation.trace.as_str()))
+            .map(|expectation| &expectation.trace)
+            .chain(&self.shown)
+            .find(|trace| !names.contains(&trace.as_str()))
         {
-            Some(expectation) => {
-                Err(FileError::UnknownTrace(expectation.trace.clone()))
-            }
+            Some(trace) => Err(FileError::UnknownTrace(trace.clone())),
             None => Ok(()),
         }
     }
@@ -284,7 +289,7 @@ pub enum FileError {
         len: usize,
         axis: usize,
     },
-    #[error("scope file checks trace {0}, which it does not hold")]
+    #[error("scope file names trace {0}, which it does not hold")]
     UnknownTrace(String),
 }
 
@@ -314,6 +319,7 @@ mod tests {
                 },
             }],
             inputs: Vec::new(),
+            shown: Vec::new(),
         }
     }
 
@@ -323,6 +329,19 @@ mod tests {
         let path = dir.path().join(bode().file_name());
         bode().save(&path).unwrap();
         assert_eq!(Capture::load(&path).unwrap(), bode());
+    }
+
+    #[test]
+    fn a_shown_name_that_is_not_a_trace_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shown.json");
+        let mut capture = bode();
+        capture.shown = vec!["vin".into()];
+        capture.save(&path).unwrap();
+        assert!(matches!(
+            Capture::load(&path),
+            Err(FileError::UnknownTrace(trace)) if trace == "vin"
+        ));
     }
 
     #[test]
@@ -397,6 +416,7 @@ mod tests {
                 },
             }],
             inputs: Vec::new(),
+            shown: Vec::new(),
         };
         let path = dir.path().join("pz.json");
         pz.save(&path).unwrap();
@@ -435,6 +455,7 @@ mod tests {
                 },
             ],
             inputs: Vec::new(),
+            shown: Vec::new(),
         };
         let path2 = dir.path().join("step.json");
         tran.save(&path2).unwrap();

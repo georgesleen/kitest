@@ -91,6 +91,14 @@ class Capture:
         r"""
         Attach `check` to `trace`, a SPICE node or schematic net name.
         """
+    def show(self, *traces: typing.Any) -> None:
+        r"""
+        Show `traces`, SPICE nodes or schematic net names, when the capture
+        opens, beside its checked traces. Without it, the capture shows its
+        inputs that change with time.
+        
+        Raises `ValueError` for a trace the capture does not have.
+        """
     def save(self, path: builtins.str) -> None:
         r"""
         Save the capture as versioned JSON.

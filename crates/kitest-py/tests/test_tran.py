@@ -64,3 +64,18 @@ def test_edges_are_timed_between_samples():
     assert most == pytest.approx(2 * half, rel=1e-2)
     with pytest.raises(ValueError, match="never falls through 500 mV"):
         vout.falls_through(0.5, start=half)
+
+
+def test_a_capture_shows_the_traces_a_test_names(tmp_path):
+    transient = kitest.Ngspice().run_tran(
+        RC,
+        [kitest.TranSource.pulse("vin", kitest.Pulse.step(low=0.0, high=1.0))],
+        kitest.Tran(step=1e-4, stop=1e-3),
+    )
+    capture = transient.capture("startup")
+    capture.show("VOUT")
+    path = tmp_path / "startup.json"
+    capture.save(str(path))
+    assert json.loads(path.read_text())["shown"] == ["vout"]
+    with pytest.raises(ValueError, match="no trace /missing"):
+        capture.show("vout", "/missing")

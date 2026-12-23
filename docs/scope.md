@@ -97,7 +97,7 @@ set a menu trigger.
 
 | Control | Action |
 |---|---|
-| Traces sidebar | Show or hide a trace across its channels. |
+| Traces sidebar | Show or hide a trace across its channels. Shown traces come first, and the filter box limits the list by name. |
 | View menu | Primary, Spectrum, or Group delay, as the capture permits. |
 | Reference menu (AC) | Select a reference trace or restore absolute response. |
 | Trigger menu (transient) | Clear, or select a trace and edge at cursor A's level. |
@@ -112,6 +112,7 @@ set a menu trigger.
 | Ctrl+S | Open the PNG save dialog. |
 
 The command modifier is Command on platforms that use it instead of Ctrl.
+The Reference, Trigger and right-click menus list only the shown traces.
 Right-click a pane for each channel's **Move to a new pane** (when the pane
 holds multiple channels), **Move to pane N** (only panes of the same quantity),
 and **Measurements** checkboxes. Spectrum panes also offer **Show harmonics**,
@@ -191,12 +192,15 @@ Python uses the same format:
 ```python
 capture = result.capture("step-response")  # Transient or Spectra
 capture.expect("vout", check)
+capture.show("vin")
 capture.save("step-response.json")
 ```
 
 `expect(trace, check)` appends every drawable region, without re-running the
 check. It raises `ValueError` for an unknown trace or a check with no drawable
-region. Save errors raise `OSError`. Python's separate
+region. `show(*traces)` names traces to show when the capture opens, beside
+those with expectations. Without it, a capture shows the inputs that change
+with time. `show` raises `ValueError` for an unknown trace. Save errors raise `OSError`. Python's separate
 `kitest.scope(result, *nodes, save=None, title=None)` is a matplotlib transient
 plotter, not the `kitest-scope` application or its socket API; it requires the
 optional plotting dependency and does not attach these expectation overlays.
@@ -213,9 +217,11 @@ is serialized with its fields at the top level. The v2 fields are:
 | `time` / `frequency` | Transient seconds / AC hertz, in ascending order. |
 | `traces` | Transient `{name, values}` or AC `{name, re, im}` arrays. |
 | `expectations` | Optional array of `{trace, passed, message, region}`. |
+| `inputs` | Optional names of the nodes driven by a source that changes with time. |
+| `shown` | Optional names of extra traces to show when the capture opens. |
 
-Each trace array must match the axis length, and every expectation must name
-an existing trace. Regions are tagged by their own `kind`:
+Each trace array must match the axis length, and every expectation and `shown`
+name must be an existing trace. Regions are tagged by their own `kind`:
 
 | Region kind | Fields and units |
 |---|---|
