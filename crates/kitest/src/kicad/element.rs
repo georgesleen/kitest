@@ -124,13 +124,27 @@ pub(crate) fn element<'a>(
             reference: reference.clone(),
         });
     }
+    let deviation = settings.deviations.get(reference).copied();
+    if let Some(deviation) = deviation {
+        if !matches!(binding, Binding::Passive(_)) {
+            return Err(NetlistError::NotAPassive {
+                reference: reference.clone(),
+            });
+        }
+        if !(deviation.is_finite() && deviation > -1.0) {
+            return Err(NetlistError::BadDeviation {
+                reference: reference.clone(),
+                deviation,
+            });
+        }
+    }
     let intact = || match binding {
         Binding::OwnModel { path } => {
             own_model(component, part, path, sim_device, nodes).map(Some)
         }
-        Binding::Passive(passive) => {
-            passive.element(component, part, nodes).map(Some)
-        }
+        Binding::Passive(passive) => passive
+            .element(component, part, nodes, deviation.unwrap_or(0.0))
+            .map(Some),
         Binding::Library(entry) => modelled(
             component,
             part,
@@ -154,7 +168,7 @@ pub(crate) fn element<'a>(
         }
     };
     let replaced = |joined| {
-        if actuation.is_some() || temperature.is_some() {
+        if actuation.is_some() || temperature.is_some() || deviation.is_some() {
             return Err(NetlistError::FaultConflict {
                 reference: reference.clone(),
             });
@@ -371,11 +385,13 @@ impl Passive {
         }
     }
 
+    /// `component` as an element, its Value off by the fraction `deviation`.
     fn element<'a>(
         self,
         component: &Component,
         part: &LibraryPart,
         nodes: &BTreeMap<&str, Cow<'_, str>>,
+        deviation: f64,
     ) -> Result<Element<'a>, NetlistError> {
         if component.fields.contains_key(SIM_PARAMS) {
             return Err(NetlistError::PassiveParams {
@@ -395,7 +411,7 @@ impl Passive {
                 value: component.value.clone(),
                 expected: unit.describe(),
             }
-        })?;
+        })? * (1.0 + deviation);
         Ok(Element {
             line: format!(
                 "{} {} {} {value:e}",

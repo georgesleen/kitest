@@ -127,7 +127,8 @@ The rest follows, in this order:
   temperature list in `kitest.toml`, beside the supply corners. ngspice's
   `.temp` moves every semiconductor model and resistor coefficient, to the
   fidelity each model has.
-- Passive tolerance corners. A tolerance on each resistor, capacitor and
+- Passive tolerance corners. A test already moves passives to their limits
+  by reference. Next, a tolerance on each resistor, capacitor and
   inductor, from a field or a project default. Worst-case runs first,
   where each part sits at the limit that pushes a check towards failure;
   Monte Carlo after, with a seed so a failure reproduces.

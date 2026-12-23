@@ -180,7 +180,7 @@ class Design:
         r"""
         Net names created by power symbols, sorted.
         """
-    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, faults: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> Netlist:
+    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, faults: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, deviations: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> Netlist:
         r"""
         The SPICE netlist, binding models from the library files at
         `libraries` first and the bundled library after them.
@@ -194,6 +194,10 @@ class Design:
         
         `faults` breaks parts by reference: `"open"`, `"short"`, or pins to
         bridge such as `"6-7"`. Others are intact.
+        
+        `deviations` moves resistors, capacitors and inductors from their
+        Value by reference, as a fraction: `0.01` is 1 % above. Others are at
+        their Value.
         """
     def probes(self) -> builtins.list[Probe]:
         r"""
@@ -477,10 +481,6 @@ class Signal:
         attaching a keep-out floor fail box at `target - tolerance`.
         """
     def overshoot(self, target: builtins.float) -> builtins.float: ...
-    def dominant_tone(self) -> Tone:
-        r"""
-        The strongest sinusoid in this waveform.
-        """
     def rises_through(self, level: builtins.float, *, start: typing.Optional[builtins.float] = None) -> builtins.float:
         r"""
         When the signal first rises through `level` volts, in seconds,
@@ -494,6 +494,10 @@ class Signal:
         interpolated between samples, looking from `start` seconds.
         
         Raises `ValueError` if it never does.
+        """
+    def dominant_tone(self) -> Tone:
+        r"""
+        The strongest sinusoid in this waveform.
         """
 
 class SimulationError(KitestError):

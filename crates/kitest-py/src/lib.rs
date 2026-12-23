@@ -95,13 +95,18 @@ impl PyDesign {
     ///
     /// `faults` breaks parts by reference: `"open"`, `"short"`, or pins to
     /// bridge such as `"6-7"`. Others are intact.
-    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None, faults = None))]
+    ///
+    /// `deviations` moves resistors, capacitors and inductors from their
+    /// Value by reference, as a fraction: `0.01` is 1 % above. Others are at
+    /// their Value.
+    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None, faults = None, deviations = None))]
     fn netlist(
         &self,
         libraries: Vec<String>,
         positions: Option<BTreeMap<String, ActuationArg>>,
         temperatures: Option<BTreeMap<String, f64>>,
         faults: Option<BTreeMap<String, String>>,
+        deviations: Option<BTreeMap<String, f64>>,
     ) -> PyResult<PyNetlist> {
         let mut loaded = libraries
             .iter()
@@ -125,6 +130,7 @@ impl PyDesign {
             positions,
             temperatures: temperatures.unwrap_or_default(),
             faults,
+            deviations: deviations.unwrap_or_default(),
         };
         let netlist = self
             .inner
@@ -1388,12 +1394,6 @@ impl PySignal {
         Signal::new(&self.time, &self.values).overshoot(target)
     }
 
-    /// The strongest sinusoid in this waveform.
-    fn dominant_tone(&self) -> PyTone {
-        PyTone {
-            inner: Signal::new(&self.time, &self.values).dominant_tone(),
-        }
-    }
     /// When the signal first rises through `level` volts, in seconds,
     /// interpolated between samples, looking from `start` seconds.
     ///
@@ -1416,6 +1416,12 @@ impl PySignal {
             .map_err(raise::<pyo3::exceptions::PyValueError>)
     }
 
+    /// The strongest sinusoid in this waveform.
+    fn dominant_tone(&self) -> PyTone {
+        PyTone {
+            inner: Signal::new(&self.time, &self.values).dominant_tone(),
+        }
+    }
 }
 
 /// Extracted open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
