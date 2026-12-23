@@ -10,6 +10,7 @@ const TIME: Quantity = Quantity {
     name: "time",
     unit: Unit::Si("s"),
     log: false,
+    threshold: None,
     measurements: &[],
 };
 
@@ -18,6 +19,7 @@ const VOLTAGE: Quantity = Quantity {
     name: "voltage",
     unit: Unit::Si("V"),
     log: false,
+    threshold: None,
     measurements: WAVEFORM,
 };
 

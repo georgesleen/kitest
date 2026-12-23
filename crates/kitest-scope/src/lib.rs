@@ -135,6 +135,13 @@ pub enum Region {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min_damping: Option<f64>,
     },
+    /// A loop gain's phase at least `minimum` degrees above -180 degrees at
+    /// its 0 dB `crossover` in hertz, or `None` if it has no crossover.
+    PhaseMargin {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        crossover: Option<f64>,
+        minimum: f64,
+    },
 }
 
 impl Region {
