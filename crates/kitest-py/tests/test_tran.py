@@ -1,6 +1,7 @@
 import json
 
 import kitest
+import pytest
 from netlists import load
 
 RC = load("rc.cir")
@@ -50,3 +51,16 @@ def test_capture_saves_a_settling_expectation(tmp_path):
             },
         }
     ]
+
+
+def test_edges_are_timed_between_samples():
+    transient = kitest.Ngspice().run_tran(
+        RC,
+        [kitest.TranSource.pulse("vin", kitest.Pulse.step(low=0.0, high=1.0))],
+        kitest.Tran(step=1e-5, stop=5e-3),
+    )
+    vout = transient.node("vout")
+    half, most = vout.rises_through(0.5), vout.rises_through(0.75)
+    assert most == pytest.approx(2 * half, rel=1e-2)
+    with pytest.raises(ValueError, match="never falls through 500 mV"):
+        vout.falls_through(0.5, start=half)

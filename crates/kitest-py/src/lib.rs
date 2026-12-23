@@ -1394,6 +1394,28 @@ impl PySignal {
             inner: Signal::new(&self.time, &self.values).dominant_tone(),
         }
     }
+    /// When the signal first rises through `level` volts, in seconds,
+    /// interpolated between samples, looking from `start` seconds.
+    ///
+    /// Raises `ValueError` if it never does.
+    #[pyo3(signature = (level, *, start = None))]
+    fn rises_through(&self, level: f64, start: Option<f64>) -> PyResult<f64> {
+        Signal::new(&self.time, &self.values)
+            .rises_through(level, start)
+            .map_err(raise::<pyo3::exceptions::PyValueError>)
+    }
+
+    /// When the signal first falls through `level` volts, in seconds,
+    /// interpolated between samples, looking from `start` seconds.
+    ///
+    /// Raises `ValueError` if it never does.
+    #[pyo3(signature = (level, *, start = None))]
+    fn falls_through(&self, level: f64, start: Option<f64>) -> PyResult<f64> {
+        Signal::new(&self.time, &self.values)
+            .falls_through(level, start)
+            .map_err(raise::<pyo3::exceptions::PyValueError>)
+    }
+
 }
 
 /// Extracted open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
