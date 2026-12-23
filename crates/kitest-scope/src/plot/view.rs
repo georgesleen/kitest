@@ -55,12 +55,19 @@ pub struct View {
     fixed_markers: Vec<(usize, f64, String)>,
     harmonic_markers: Vec<(usize, f64, String)>,
     show_harmonics: Option<bool>,
+    show_margins: Option<bool>,
     horizontal_markers: Vec<(usize, f64, String)>,
     reference_trace: Option<usize>,
     reference_basis: Option<String>,
-    annotations: Vec<String>,
     trigger: Option<Trigger>,
 }
+
+/// A stability margin: its marker, and its value as text.
+struct Margin {
+    marker: (usize, f64, String),
+    reading: String,
+}
+
 impl View {
     /// A view of `channels` over `x`, one pane per group of channel indices.
     ///
@@ -103,10 +110,10 @@ impl View {
             fixed_markers: Vec::new(),
             harmonic_markers: Vec::new(),
             show_harmonics: (kind == "spectrum").then_some(false),
+            show_margins: (kind == super::bode::KIND).then_some(false),
             horizontal_markers: Vec::new(),
             reference_trace: None,
             reference_basis: None,
-            annotations: Vec::new(),
             trigger: None,
         }
     }
@@ -182,6 +189,7 @@ impl View {
         let old_channels = std::mem::take(&mut self.channels);
         next.trigger = self.trigger.clone();
         next.show_harmonics = self.show_harmonics;
+        next.show_margins = self.show_margins;
         next.apply_trigger(refit);
         next.link.a = self.link.a;
         next.link.b = self.link.b;
@@ -239,12 +247,14 @@ impl View {
             name: "frequency",
             unit: Unit::Si("Hz"),
             log: true,
+            threshold: None,
             measurements: &[],
         };
         let magnitude = Quantity {
             name: "spectrum",
             unit: Unit::Plain(" dBV"),
             log: false,
+            threshold: None,
             measurements: super::measure::MAGNITUDE,
         };
         let over = self.link.x.range();
@@ -520,7 +530,6 @@ impl View {
             }
         }
         self.reference_trace = trace;
-        self.update_margins(shown);
         for pane in &mut self.panes {
             pane.fit_expectations(&self.channels, shown, &self.expectations);
         }
@@ -535,6 +544,7 @@ impl View {
             name: "group delay",
             unit: Unit::Si("s"),
             log: false,
+            threshold: None,
             measurements: super::measure::GROUP_DELAY,
         };
         let mut channels = Vec::new();
@@ -574,46 +584,64 @@ impl View {
         Some(view)
     }
 
-    /// Recomputes the selected transfer functions' gain and phase margins.
-    fn update_margins(&mut self, shown: &[bool]) {
-        self.annotations.clear();
-        self.fixed_markers.clear();
+    /// The gain and phase margins of each shown response, except the one the
+    /// others are divided by; none while margins are hidden.
+    fn margins(&self, shown: &[bool]) -> Vec<Margin> {
+        let mut margins = Vec::new();
+        if self.show_margins != Some(true) {
+            return margins;
+        }
         for (trace, &shown) in shown.iter().enumerate() {
             if !shown || Some(trace) == self.reference_trace {
                 continue;
             }
-            let magnitude = self.channels.iter().find(|channel| {
-                channel.trace == trace && channel.quantity.name == "magnitude"
-            });
-            let phase = self.channels.iter().find(|channel| {
-                channel.trace == trace && channel.quantity.name == "phase"
-            });
-            let (Some(magnitude), Some(phase)) = (magnitude, phase) else {
+            let response = |quantity: &str| {
+                self.channels.iter().find(|channel| {
+                    channel.trace == trace && channel.quantity.name == quantity
+                })
+            };
+            let (Some(magnitude), Some(phase)) =
+                (response("magnitude"), response("phase"))
+            else {
                 continue;
             };
-            if let Some((at, margin)) =
+            let at = |x: f64| {
+                self.link.quantity.reading(x, self.link.x.grid_spacing())
+            };
+            if let Some((x, margin)) =
                 kitest_measure::gain_margin(magnitude.curve(), phase.curve())
             {
-                self.fixed_markers.push((trace, at, "GM".to_owned()));
-                self.annotations.push(format!(
-                    "{} gain margin {:.2} dB at {}",
-                    magnitude.name,
-                    margin,
-                    self.link.quantity.reading(at, self.link.x.grid_spacing())
-                ));
+                margins.push(Margin {
+                    marker: (trace, x, "GM".to_owned()),
+                    reading: format!(
+                        "{} gain margin {margin:.2} dB at {}",
+                        magnitude.name,
+                        at(x)
+                    ),
+                });
             }
-            if let Some((at, margin)) =
+            if let Some((x, margin)) =
                 kitest_measure::phase_margin(magnitude.curve(), phase.curve())
             {
-                self.fixed_markers.push((trace, at, "PM".to_owned()));
-                self.annotations.push(format!(
-                    "{} phase margin {:.2} deg at {}",
-                    magnitude.name,
-                    margin,
-                    self.link.quantity.reading(at, self.link.x.grid_spacing())
-                ));
+                margins.push(Margin {
+                    marker: (trace, x, "PM".to_owned()),
+                    reading: format!(
+                        "{} phase margin {margin:.2} deg at {}",
+                        magnitude.name,
+                        at(x)
+                    ),
+                });
             }
         }
+        margins
+    }
+
+    /// The readings of the shown responses' margins, one per line.
+    fn annotations(&self, shown: &[bool]) -> Vec<String> {
+        self.margins(shown)
+            .into_iter()
+            .map(|margin| margin.reading)
+            .collect()
     }
 
     /// Draws the cursor line and the panes, and returns the commands their
@@ -636,7 +664,7 @@ impl View {
         } else {
             ui.weak("Press A or B over a plot to place a cursor; right-click a plot for panes and measurements.");
         }
-        for annotation in &self.annotations {
+        for annotation in self.annotations(shown) {
             ui.weak(annotation);
         }
         self.link.markers = self.markers(shown);
@@ -651,6 +679,7 @@ impl View {
             expectations: &self.expectations,
             horizontal_markers: &self.horizontal_markers,
             show_harmonics: self.show_harmonics,
+            show_margins: self.show_margins,
             colors,
         };
         let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
@@ -698,6 +727,7 @@ impl View {
                 Command::Measurements { pane, measurements }
             }
             Action::Harmonics { shown } => Command::Harmonics { shown },
+            Action::Margins { shown } => Command::Margins { shown },
             Action::Zoom { pane, x, y } => Command::Zoom {
                 x: Some([real(x[0]), real(x[1])]),
                 y: Some(y),
@@ -726,10 +756,13 @@ impl View {
         self.panes.retain(|pane| !pane.channels.is_empty());
     }
 
-    /// Where the -3 dB measurement of each shown channel places a marker.
+    /// The markers of the shown channels: margins, harmonics, and -3 dB points.
     fn markers(&self, shown: &[bool]) -> Vec<(usize, f64, String)> {
         let over = self.link.over();
         let mut markers = self.fixed_markers.clone();
+        markers.extend(
+            self.margins(shown).into_iter().map(|margin| margin.marker),
+        );
         if self.show_harmonics == Some(true) {
             markers.extend(self.harmonic_markers.iter().cloned());
         }
@@ -889,6 +922,8 @@ pub struct State {
     pub expectations: Vec<kitest_scope::Expectation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub harmonics: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margins: Option<bool>,
 }
 
 /// One axis: what it measures and the window it shows, in its unit.
@@ -963,9 +998,10 @@ impl View {
                     .find(|channel| channel.trace == trace)
                     .map(|channel| channel.name.clone())
             }),
-            annotations: self.annotations.clone(),
+            annotations: self.annotations(shown),
             expectations: self.expectations.clone(),
             harmonics: self.show_harmonics,
+            margins: self.show_margins,
         }
     }
 
@@ -1103,6 +1139,20 @@ impl View {
         let setting = self.show_harmonics.as_mut().ok_or_else(|| {
             "harmonic guides require a spectrum view".to_owned()
         })?;
+        *setting = shown;
+        Ok(())
+    }
+
+    /// Shows or hides the shown responses' gain and phase margins.
+    ///
+    /// # Errors
+    ///
+    /// When this is not a Bode view.
+    pub fn set_margins(&mut self, shown: bool) -> Result<(), String> {
+        let setting = self
+            .show_margins
+            .as_mut()
+            .ok_or_else(|| "margins require a Bode view".to_owned())?;
         *setting = shown;
         Ok(())
     }
@@ -1272,12 +1322,14 @@ mod tests {
         name: "time",
         unit: Unit::Si("s"),
         log: false,
+        threshold: None,
         measurements: &[],
     };
     const VOLTAGE: Quantity = Quantity {
         name: "voltage",
         unit: Unit::Si("V"),
         log: false,
+        threshold: None,
         measurements: WAVEFORM,
     };
 
@@ -1697,5 +1749,47 @@ mod tests {
             delay.reference.is_empty(),
             "removed reference restores absolute basis"
         );
+    }
+
+    #[test]
+    fn bode_margins_are_opt_in_and_follow_the_shown_traces() {
+        // Two poles at 100 Hz and 10 kHz after a gain of 1000, and a copy.
+        let frequency: Vec<f64> = (0..=120)
+            .map(|i| 10f64.powf(1.0 + i as f64 / 20.0))
+            .collect();
+        let (mut re, mut im) = (Vec::new(), Vec::new());
+        for f in &frequency {
+            let (a, b) = (f / 100.0, f / 10_000.0);
+            let (real, imaginary) = (1.0 - a * b, a + b);
+            let scale = 1000.0 / (real * real + imaginary * imaginary);
+            re.push(real * scale);
+            im.push(-imaginary * scale);
+        }
+        let traces = ["loop", "copy"].map(|name| kitest_scope::AcTrace {
+            name: name.into(),
+            re: re.clone(),
+            im: im.clone(),
+        });
+        let mut view = super::super::bode::view(&frequency, &traces, &[]);
+        assert!(view.state(&[true, true]).annotations.is_empty());
+        assert!(view.markers(&[true, true]).is_empty());
+
+        view.set_margins(true).unwrap();
+        assert_eq!(view.state(&[true, false]).margins, Some(true));
+        let annotations = view.state(&[true, false]).annotations;
+        assert_eq!(annotations.len(), 1, "{annotations:?}");
+        assert!(
+            annotations[0].starts_with("loop phase margin 18."),
+            "{annotations:?}"
+        );
+        assert_eq!(view.markers(&[true, false]).len(), 1);
+        assert_eq!(view.state(&[true, true]).annotations.len(), 2);
+        assert!(view.state(&[false, false]).annotations.is_empty());
+
+        let next = super::super::bode::view(&frequency, &traces, &[]);
+        view.replace(next, &[true, false], false);
+        assert_eq!(view.state(&[true, false]).annotations.len(), 1);
+        let mut delay = view.group_delay(&[true, false]).unwrap();
+        assert!(delay.set_margins(true).is_err());
     }
 }

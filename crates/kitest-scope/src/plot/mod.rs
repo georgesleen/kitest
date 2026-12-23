@@ -16,6 +16,8 @@ pub use measure::Measurement;
 pub use pz::PzView;
 pub use view::View;
 
+use std::ops::RangeInclusive;
+
 use egui_plot::{AxisHints, GridInput, GridMark, PlotPoint};
 use kitest_measure::Curve;
 
@@ -27,7 +29,34 @@ struct Quantity {
     name: &'static str,
     unit: Unit,
     log: bool,
+    threshold: Option<Threshold>,
     measurements: &'static [Measurement],
+}
+
+/// The values of a quantity that stability margins are measured from:
+/// `level`, and every `period` away from it if there is one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Threshold {
+    level: f64,
+    period: Option<f64>,
+}
+
+impl Threshold {
+    /// The threshold's values inside `range`, ascending.
+    fn within(self, range: RangeInclusive<f64>) -> Vec<f64> {
+        let Some(period) = self.period else {
+            return Some(self.level)
+                .filter(|level| range.contains(level))
+                .into_iter()
+                .collect();
+        };
+        let turn = |value: f64| (value - self.level) / period;
+        let first = turn(*range.start()).ceil() as i64;
+        let last = turn(*range.end()).floor() as i64;
+        (first..=last)
+            .map(|index| self.level + index as f64 * period)
+            .collect()
+    }
 }
 
 /// How a value is written.
@@ -220,7 +249,23 @@ pub fn is_internal_trace(name: &str) -> bool {
 mod tests {
     use egui_plot::GridInput;
 
-    use super::decade_grid;
+    use super::{Threshold, decade_grid};
+
+    #[test]
+    fn threshold_lists_its_levels_inside_the_range() {
+        let unity = Threshold {
+            level: 0.0,
+            period: None,
+        };
+        assert_eq!(unity.within(-40.0..=60.0), [0.0]);
+        assert!(unity.within(10.0..=60.0).is_empty());
+        let inversion = Threshold {
+            level: -180.0,
+            period: Some(360.0),
+        };
+        assert_eq!(inversion.within(-600.0..=200.0), [-540.0, -180.0, 180.0]);
+        assert!(inversion.within(-170.0..=60.0).is_empty());
+    }
 
     #[test]
     fn decade_grid_marks_each_multiple_once_and_decades_strongest() {

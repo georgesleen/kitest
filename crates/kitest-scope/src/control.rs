@@ -40,6 +40,7 @@ pub const METHODS: &[&str] = &[
     "measure",
     "measurements",
     "harmonics",
+    "margins",
     "move",
     "reference",
     "trigger",
@@ -98,6 +99,8 @@ pub enum Command {
     },
     /// Show or hide the spectrum's harmonic guides.
     Harmonics { shown: bool },
+    /// Show or hide the gain and phase margins of a Bode plot.
+    Margins { shown: bool },
     /// Move a trace's channel into pane `to`, or into a new pane.
     Move {
         trace: String,
@@ -629,6 +632,7 @@ mod tests {
             ("measure", r#"{"trace":"v","measurements":[]}"#),
             ("measurements", r#"{"pane":0,"measurements":["min"]}"#),
             ("harmonics", r#"{"shown":true}"#),
+            ("margins", r#"{"shown":true}"#),
             ("move", r#"{"trace":"v"}"#),
             ("reference", "{}"),
             ("trigger", r#"{"trace":"v","edge":"falling","level":0.5}"#),

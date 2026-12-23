@@ -453,6 +453,24 @@ class Response:
     def values(self) -> builtins.list[builtins.complex]: ...
     def gain_db_at(self, frequency: builtins.float) -> builtins.float: ...
     def phase_deg_at(self, frequency: builtins.float) -> builtins.float: ...
+    def crossover(self) -> builtins.float:
+        r"""
+        The frequency, in Hz, where the response falls through 0 dB.
+        
+        Raises `ValueError` if it does not.
+        """
+    def phase_margin(self) -> builtins.float:
+        r"""
+        The phase margin of a loop gain, in degrees above -180 degrees where
+        the response falls through 0 dB.
+        
+        Raises `ValueError` if it does not.
+        """
+    def has_phase_margin(self, minimum: builtins.float) -> Check:
+        r"""
+        Check that a loop gain falls through 0 dB with a phase margin of at
+        least `minimum` degrees.
+        """
     def pole_zero(self, *, order: typing.Optional[builtins.int] = None) -> PoleZero:
         r"""
         Extract open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)

@@ -1570,6 +1570,32 @@ impl PyResponse {
             .ok_or_else(empty_response)
     }
 
+    /// The frequency, in Hz, where the response falls through 0 dB.
+    ///
+    /// Raises `ValueError` if it does not.
+    fn crossover(&self) -> PyResult<f64> {
+        self.margin().map(|(crossover, _)| crossover)
+    }
+
+    /// The phase margin of a loop gain, in degrees above -180 degrees where
+    /// the response falls through 0 dB.
+    ///
+    /// Raises `ValueError` if it does not.
+    fn phase_margin(&self) -> PyResult<f64> {
+        self.margin().map(|(_, margin)| margin)
+    }
+
+    /// Check that a loop gain falls through 0 dB with a phase margin of at
+    /// least `minimum` degrees.
+    fn has_phase_margin(&self, minimum: f64) -> PyCheck {
+        PyCheck {
+            inner: Check::phase_margin(
+                &Response::new(&self.frequency, &self.values),
+                minimum,
+            ),
+        }
+    }
+
     /// Extract open-loop poles, zeros, and closed-loop poles (`1 + H(s) = 0`)
     /// in Hz (`s / 2π`) via rational Vector Fitting.
     #[pyo3(signature = (*, order = None))]
@@ -1585,6 +1611,19 @@ impl PyResponse {
             trace: self.trace.clone(),
             inner,
         })
+    }
+}
+
+impl PyResponse {
+    /// The crossover in Hz, and the phase margin there in degrees.
+    fn margin(&self) -> PyResult<(f64, f64)> {
+        Response::new(&self.frequency, &self.values)
+            .phase_margin()
+            .ok_or_else(|| {
+                pyo3::exceptions::PyValueError::new_err(
+                    "the response does not fall through 0 dB",
+                )
+            })
     }
 }
 

@@ -788,6 +788,7 @@ mod tests {
                     Region::Ceiling { .. } => "ceiling",
                     Region::Floor { .. } => "floor",
                     Region::Stability { .. } => "stability",
+                    Region::PhaseMargin { .. } => "phase margin",
                 };
                 (expectation.passed, kind)
             })

@@ -312,6 +312,13 @@ impl Model {
                 })?;
                 view.set_harmonics(shown).map_err(Error::invalid)?;
             }
+            Command::Margins { shown } => {
+                let (inst, _) = self.active_mut();
+                let view = inst.as_curves_mut().ok_or_else(|| {
+                    Error::failed("margins apply to Bode views")
+                })?;
+                view.set_margins(shown).map_err(Error::invalid)?;
+            }
             Command::Move {
                 trace,
                 quantity,

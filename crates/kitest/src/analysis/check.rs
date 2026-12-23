@@ -5,7 +5,7 @@ use std::fmt;
 
 use kitest_scope::{Expectation, Region};
 
-use super::{Signal, Tolerance};
+use super::{Response, Signal, Tolerance};
 
 /// Whether an assertion passed, and a sentence saying why.
 #[derive(Debug, Clone, PartialEq)]
@@ -324,6 +324,36 @@ impl Check {
         };
         Self::new(passed, message)
             .with_region(Region::Stability { min_damping })
+    }
+
+    /// Whether the loop gain `response` has a phase margin of at least
+    /// `minimum` degrees where it falls through 0 dB.
+    ///
+    /// A response that does not fall through 0 dB fails.
+    pub fn phase_margin(response: &Response<'_>, minimum: f64) -> Self {
+        let Some((crossover, margin)) = response.phase_margin() else {
+            return Self::new(
+                false,
+                "the loop gain does not fall through 0 dB".into(),
+            )
+            .with_region(Region::PhaseMargin {
+                crossover: None,
+                minimum,
+            });
+        };
+        let passed = margin >= minimum;
+        let relation = if passed { "above" } else { "below" };
+        Self::new(
+            passed,
+            format!(
+                "phase margin is {margin:.1}° at {}, {relation} the {minimum}° minimum",
+                si(crossover, "Hz"),
+            ),
+        )
+        .with_region(Region::PhaseMargin {
+            crossover: Some(crossover),
+            minimum,
+        })
     }
 
     /// Whether the assertion passed.

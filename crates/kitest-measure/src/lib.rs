@@ -6,7 +6,7 @@ mod vna;
 
 pub use pz::{ComplexHz, PoleZero, pole_zero};
 pub use spectrum::{Spectrum, Tone};
-pub use vna::{gain_margin, group_delay, phase_margin};
+pub use vna::{Bode, gain_margin, group_delay, phase_margin};
 
 use std::iter;
 use std::ops::RangeInclusive;

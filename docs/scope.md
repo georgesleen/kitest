@@ -63,11 +63,14 @@ name retains the selected instrument when possible.
   A trace with no usable data in that time interval is omitted from the derived
   spectrum, without discarding other valid traces; a later rebuild can recover it.
 - **Primary / AC:** Bode magnitude in dB and unwrapped phase in degrees against
-  logarithmic frequency in Hz. **Reference** divides every response by a
+  logarithmic frequency in Hz. A bright line marks 0 dB, and each odd multiple
+  of 180 degrees that is in view. **Reference** divides every response by a
   selected trace (subtracting its dB magnitude and phase); **Absolute response**
-  restores the original responses. Margin annotations use the displayed
-  responses: gain margin at an odd multiple of -180 degrees, phase margin at
-  the first falling 0 dB crossing. These are readings, not stability verdicts.
+  restores the original responses. **Show margins** in the pane's right-click
+  menu marks each shown response's gain margin, at an odd multiple of -180
+  degrees, and its phase margin, at the first falling 0 dB crossing. Margins
+  are hidden by default because they describe only a loop gain. These are
+  readings, not stability verdicts; a phase margin check draws its own.
 - **Group delay / AC:** `-d(phase)/d(angular frequency)` in seconds, from the
   displayed unwrapped phase. Differences are central inside the sweep and
   one-sided at the ends. A selected reference therefore also changes delay.
@@ -120,8 +123,8 @@ Right-click a pane for each channel's **Move to a new pane** (when the pane
 holds multiple channels), **Move to pane N** (only panes of the same quantity),
 and **Measurements** checkboxes. Spectrum panes also offer **Show harmonics**,
 which toggles harmonic guides across the spectrum while leaving the dominant
-tone and expectation guides visible. The choice survives zoom, pan, and derived
-view rebuilds. Empty panes disappear after moves. Menu pane
+tone and expectation guides visible. Bode panes offer **Show margins**. Both
+choices survive zoom, pan, and view rebuilds. Empty panes disappear after moves. Menu pane
 numbers start at 1; socket pane indices start at 0. Measurements are printed
 for each shown channel below its pane. Cursor readouts include B minus A for
 each channel, time separation and reciprocal separation on waveforms, or B/A
@@ -232,6 +235,7 @@ name must be an existing trace. Regions are tagged by their own `kind`:
 | `frequency` | `low`, `high` in Hz, drawn on the spectrum. |
 | `swing` | `start`, `end` in seconds; `centre`, `minimum` in volts. Minimum is half peak-to-peak. |
 | `distortion` | `fundamental` in Hz, `amplitude` zero-to-peak volts, `maximum` as a fraction, drawn on the spectrum. |
+| `phase_margin` | `crossover` in Hz, omitted when the response does not fall through 0 dB; `minimum` in degrees above -180. Drawn on the Bode plot. |
 
 Expectations carry results and annotations, not executable instructions. The
 viewer does not recompute a pass/fail result when a cursor or window moves.
@@ -285,6 +289,7 @@ positional arrays. `state` and `fit` accept absent, null, or empty-object params
 | `measure` | `trace`, `measurements`, optional `quantity`, `over`: `[from,to]` | Return measurements over explicit range, cursor range, or visible range. |
 | `measurements` | `pane`, `measurements` | Set the pane's measurement strip. |
 | `harmonics` | `shown`: boolean | Show/hide `2f` through `8f` guides in Spectrum; refused on other instruments. |
+| `margins` | `shown`: boolean | Show/hide gain and phase margins on a Bode plot; refused on other instruments. |
 | `move` | `trace`, optional `quantity`, `to` | Move a channel to a zero-based pane; omitted/null `to` creates a new pane. |
 | `reference` | optional `trace` | Set Bode reference; omitted/null restores absolute responses. |
 | `trigger` | optional `trace`, `edge`: `rising` (default) or `falling`, `level` | Set transient trigger in volts; missing level uses primary cursor A; missing trace clears. |
@@ -303,7 +308,8 @@ value is an array of positions. `save` returns `{path}`. State contains `path`,
 `plot`. Plot state includes `kind`, x axis, panes (y axes, shown channels,
 measurements), cursors, trigger, reference, annotations, and expectations.
 Spectrum plot state also includes `harmonics`, the **Show harmonics** checkbox
-value; it is false by default and absent on other instruments.
+value; it is false by default and absent on other instruments. Bode plot state
+includes `margins` for **Show margins** in the same way.
 Axis records contain `quantity`, `unit`, `log`, and a real-unit `range`.
 
 JSON-RPC errors use `-32700` for malformed JSON, `-32600` for invalid requests,

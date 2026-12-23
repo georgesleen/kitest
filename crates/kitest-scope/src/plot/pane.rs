@@ -28,6 +28,7 @@ pub(super) struct Shared<'v> {
     pub expectations: &'v [kitest_scope::Expectation],
     pub horizontal_markers: &'v [(usize, f64, String)],
     pub show_harmonics: Option<bool>,
+    pub show_margins: Option<bool>,
     pub colors: &'v Colors,
 }
 
@@ -52,6 +53,8 @@ pub(super) enum Action {
     },
     /// Show or hide the spectrum's harmonic guides.
     Harmonics { shown: bool },
+    /// Show or hide a Bode plot's gain and phase margins.
+    Margins { shown: bool },
     /// Show `x` on the shared x axis and `y` on pane `pane`.
     Zoom {
         pane: usize,
@@ -121,6 +124,12 @@ impl Pane {
                 kitest_scope::Region::Ceiling { limit, .. }
                 | kitest_scope::Region::Floor { limit, .. } => {
                     extra.push(limit);
+                }
+                kitest_scope::Region::PhaseMargin { minimum, .. }
+                    if self.quantity == super::bode::PHASE =>
+                {
+                    let inverted = super::bode::INVERTED_DEGREES;
+                    extra.extend([inverted, inverted + minimum]);
                 }
                 _ => {}
             }
@@ -194,6 +203,7 @@ impl Pane {
             (link.x.grid_spacing(), self.y.grid_spacing());
         let columns = ui.available_width().round() as usize;
         let marker = ui.visuals().weak_text_color();
+        let threshold_color = ui.visuals().strong_text_color();
         ui.horizontal_wrapped(|ui| {
             ui.strong(self.quantity.name);
             ui.weak(format!(
@@ -285,6 +295,17 @@ impl Pane {
                         .width(1.0),
                 );
             }
+            for level in y
+                .threshold
+                .iter()
+                .flat_map(|threshold| threshold.within(self.y.range()))
+            {
+                plot_ui.hline(
+                    egui_plot::HLine::new("", level)
+                        .color(threshold_color)
+                        .width(1.5),
+                );
+            }
             let top = *self.y.range().end();
             for channel in self.shown_channels(shared.channels, shared.shown) {
                 let points =
@@ -308,14 +329,32 @@ impl Pane {
                     })
                 })
             {
-                if expectation.region.is_spectral() != x.log {
-                    continue;
-                }
                 let tint = if expectation.passed {
                     egui::Color32::GREEN
                 } else {
                     egui::Color32::RED
                 };
+                if let kitest_scope::Region::PhaseMargin {
+                    crossover,
+                    minimum,
+                } = expectation.region
+                {
+                    self.draw_phase_margin(
+                        plot_ui,
+                        link.x.range(),
+                        crossover.filter(|&hertz| hertz > 0.0).map(f64::log10),
+                        minimum,
+                        shared.channels.iter().find(|channel| {
+                            channel.name == expectation.trace
+                                && channel.quantity == self.quantity
+                        }),
+                        tint,
+                    );
+                    continue;
+                }
+                if expectation.region.is_spectral() != x.log {
+                    continue;
+                }
                 let limit = |plot_ui: &mut PlotUi<'_>,
                              y: f64,
                              from: f64,
@@ -647,6 +686,64 @@ impl Pane {
         }
     }
 
+    /// Draws a phase margin check: its crossover, and in a phase pane the
+    /// margin from -180 degrees up to `channel` and the least one allowed.
+    ///
+    /// `crossover` is in plot coordinates and `minimum` in degrees.
+    fn draw_phase_margin(
+        &self,
+        plot_ui: &mut PlotUi<'_>,
+        x: std::ops::RangeInclusive<f64>,
+        crossover: Option<f64>,
+        minimum: f64,
+        channel: Option<&Channel>,
+        tint: egui::Color32,
+    ) {
+        if let Some(at) = crossover {
+            plot_ui.vline(
+                VLine::new("", at)
+                    .color(tint)
+                    .style(LineStyle::dashed_dense()),
+            );
+        }
+        if self.quantity != super::bode::PHASE {
+            return;
+        }
+        let inverted = super::bode::INVERTED_DEGREES;
+        let limit = inverted + minimum;
+        plot_ui.hline(
+            egui_plot::HLine::new("", limit)
+                .color(tint)
+                .style(LineStyle::dashed_dense()),
+        );
+        plot_ui.text(
+            Text::new("", PlotPoint::new(*x.start(), limit), "min margin")
+                .color(tint)
+                .anchor(Align2::LEFT_BOTTOM),
+        );
+        let phase =
+            crossover.and_then(|at| Some((at, channel?.curve().at(at)?)));
+        if let Some((at, phase)) = phase {
+            plot_ui.line(
+                Line::new(
+                    "",
+                    PlotPoints::new(vec![[at, inverted], [at, phase]]),
+                )
+                .color(tint)
+                .width(3.0),
+            );
+            plot_ui.text(
+                Text::new(
+                    "",
+                    PlotPoint::new(at, (inverted + phase) / 2.0),
+                    format!(" {:.1}° margin", phase - inverted),
+                )
+                .color(tint)
+                .anchor(Align2::LEFT_CENTER),
+            );
+        }
+    }
+
     /// Shows each shown channel's value at `at` in a box beside `anchor`.
     fn readout(
         &self,
@@ -724,6 +821,11 @@ impl Pane {
             && ui.checkbox(&mut on, "Show harmonics").changed()
         {
             actions.push(Action::Harmonics { shown: on });
+        }
+        if let Some(mut on) = shared.show_margins
+            && ui.checkbox(&mut on, "Show margins").changed()
+        {
+            actions.push(Action::Margins { shown: on });
         }
         let shown: Vec<usize> = self
             .channels
