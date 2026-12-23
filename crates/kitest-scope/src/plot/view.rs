@@ -1313,6 +1313,8 @@ fn fit_x(channels: &[Channel], shown: &[bool]) -> Window {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui;
+
     use super::super::measure::WAVEFORM;
     use super::super::{Channel, Quantity, Unit};
     use super::{Action, View};
@@ -1791,5 +1793,62 @@ mod tests {
         assert_eq!(view.state(&[true, false]).annotations.len(), 1);
         let mut delay = view.group_delay(&[true, false]).unwrap();
         assert!(delay.set_margins(true).is_err());
+    }
+
+    #[test]
+    fn the_pointer_and_its_cursor_snap_to_a_crossing() {
+        let x = vec![0.0, 1.0];
+        let channels = [[0.0, 3.0], [2.0, 0.0]].iter().enumerate();
+        let channels = channels
+            .map(|(trace, y)| {
+                Channel::new("line", trace, VOLTAGE, x.clone(), y.to_vec())
+            })
+            .collect();
+        let mut view =
+            View::new("transient", TIME, channels, vec![vec![0, 1]], &[]);
+        let context = egui::Context::default();
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut commands = Vec::new();
+            let mut output = context.run_ui(input, |ui| {
+                commands =
+                    view.show(ui, &[true, true], &super::Colors::default());
+            });
+            output.textures_delta.clear();
+            (view.link.hover, commands)
+        };
+        let mut snapped = Vec::new();
+        for y in (100..500).step_by(8) {
+            for x in (300..450).step_by(8) {
+                let at = egui::pos2(x as f32, y as f32);
+                frame(vec![egui::Event::PointerMoved(at)]);
+                if frame(vec![]).0 == Some(0.4) {
+                    snapped.push(at);
+                }
+            }
+        }
+        assert!(snapped.len() > 1, "{snapped:?}");
+        frame(vec![egui::Event::PointerMoved(snapped[0])]);
+        let (_, commands) = frame(vec![egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert_eq!(
+            commands,
+            [Command::Cursors {
+                a: Some(0.4),
+                b: None,
+            }]
+        );
     }
 }

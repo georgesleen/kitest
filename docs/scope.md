@@ -114,6 +114,12 @@ set a menu trigger.
 | Escape | Remove both cursors. |
 | Ctrl+S | Open the PNG save dialog. |
 
+Near a point where two shown traces cross, or where a trace crosses 0 dB or an
+odd multiple of 180 degrees, the pointer snaps to the crossing and a dot marks
+it. The readouts of every pane, and cursors placed with A or B, then use the
+exact crossing. On a pole-zero plot the pointer snaps to each shown pole and
+zero, and the readout gives its natural frequency and damping ratio.
+
 Each shown trace takes its own color, and keeps it until it is hidden. Colors
 repeat only when more than eight traces are shown.
 

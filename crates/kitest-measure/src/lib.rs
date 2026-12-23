@@ -137,6 +137,32 @@ impl<'a> Curve<'a> {
         found
     }
 
+    /// Every point over `over` where this curve crosses `other`, as x and y.
+    ///
+    /// Curves that touch and part on the same side do not cross.
+    pub fn intersections(
+        &self,
+        other: &Curve<'_>,
+        over: RangeInclusive<f64>,
+    ) -> Vec<(f64, f64)> {
+        let mut x: Vec<f64> = [self, other]
+            .into_iter()
+            .filter_map(|curve| curve.window(over.clone()))
+            .flat_map(|points| points.map(|(x, _)| x))
+            .collect();
+        x.sort_by(f64::total_cmp);
+        x.dedup();
+        let (x, difference): (Vec<f64>, Vec<f64>) = x
+            .into_iter()
+            .filter_map(|x| Some((x, self.at(x)? - other.at(x)?)))
+            .unzip();
+        Curve::new(&x, &difference)
+            .crossings(0.0, over)
+            .into_iter()
+            .filter_map(|crossing| Some((crossing.x, self.at(crossing.x)?)))
+            .collect()
+    }
+
     /// The repetition rate over `over`, in cycles per unit of x.
     ///
     /// Counts rising crossings of the midpoint between the smallest and the
@@ -366,6 +392,17 @@ mod tests {
         let c = Curve::new(&x, &y);
         close(c.mean(ALL).unwrap(), 2.0, 1e-5);
         close(c.rms(ALL).unwrap(), 4.5_f64.sqrt(), 1e-5);
+    }
+
+    #[test]
+    fn intersections_lie_between_the_samples_of_both_curves() {
+        let rising = Curve::new(&[0.0, 4.0], &[0.0, 4.0]);
+        let falling = Curve::new(&[0.0, 1.0, 5.0], &[3.0, 3.0, -1.0]);
+        assert_eq!(rising.intersections(&falling, ALL), [(2.0, 2.0)]);
+        assert!(rising.intersections(&falling, 2.5..=4.0).is_empty());
+        assert!(rising.intersections(&rising, ALL).is_empty());
+        let level = Curve::new(&[0.0, 9.0], &[1.0, 1.0]);
+        assert_eq!(rising.intersections(&level, ALL), [(1.0, 1.0)]);
     }
 
     #[test]
