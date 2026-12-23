@@ -559,6 +559,7 @@ impl eframe::App for Scope {
                 ui,
                 model.names(),
                 model.shown(),
+                model.colors(),
                 &mut self.trace_filter,
             ));
         });
@@ -584,10 +585,7 @@ impl eframe::App for Scope {
             ui.label(status);
         });
         let commands = egui::CentralPanel::default()
-            .show(ui, |ui| {
-                let (view, shown) = self.model_mut().active_mut();
-                view.show(ui, shown)
-            })
+            .show(ui, |ui| self.model_mut().show(ui))
             .inner;
         for command in commands {
             self.run(&ctx, command);

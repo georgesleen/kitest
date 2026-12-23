@@ -45,6 +45,7 @@ pub fn show(
     ui: &mut egui::Ui,
     names: &[String],
     shown: &[bool],
+    colors: &plot::Colors,
     filter: &mut String,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
@@ -59,7 +60,10 @@ pub fn show(
         for &index in indices {
             let name = &names[index];
             let mut checked = shown[index];
-            let label = egui::RichText::new(name).color(plot::color(index));
+            let mut label = egui::RichText::new(name);
+            if let Some(color) = colors.get(index) {
+                label = label.color(color);
+            }
             if ui.checkbox(&mut checked, label).changed() {
                 commands.push(Command::Show {
                     trace: name.clone(),

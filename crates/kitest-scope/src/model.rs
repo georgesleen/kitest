@@ -50,9 +50,10 @@ impl Instrument {
         &mut self,
         ui: &mut eframe::egui::Ui,
         shown: &[bool],
+        colors: &plot::Colors,
     ) -> Vec<Command> {
         match self {
-            Self::Curves(view) => view.show(ui, shown),
+            Self::Curves(view) => view.show(ui, shown, colors),
             Self::PoleZero(pz) => {
                 pz.show(ui, shown);
                 Vec::new()
@@ -82,6 +83,7 @@ pub struct Model {
     family: Vec<Capture>,
     names: Vec<String>,
     shown: Vec<bool>,
+    colors: plot::Colors,
     view: Instrument,
     derived: Option<(ViewName, Instrument)>,
     modified: Option<SystemTime>,
@@ -103,10 +105,13 @@ impl Model {
         let (names, mut view) = family_view(std::slice::from_ref(&capture));
         let shown = initial_shown(std::slice::from_ref(&capture), &names);
         view.fit(&shown);
+        let mut colors = plot::Colors::default();
+        colors.update(&shown);
         let mut model = Self {
             path: path.to_path_buf(),
             capture_name: capture.name.clone(),
             shown,
+            colors,
             names,
             view,
             derived: None,
@@ -149,6 +154,21 @@ impl Model {
     /// Which traces are shown, one flag per trace.
     pub fn shown(&self) -> &[bool] {
         &self.shown
+    }
+
+    /// The shown traces' colors.
+    pub fn colors(&self) -> &plot::Colors {
+        &self.colors
+    }
+
+    /// Draws the view on show and returns the commands its interactions ask
+    /// for.
+    pub fn show(&mut self, ui: &mut eframe::egui::Ui) -> Vec<Command> {
+        let view = match &mut self.derived {
+            Some((_, view)) => view,
+            None => &mut self.view,
+        };
+        view.show(ui, &self.shown, &self.colors)
     }
 
     /// The shown traces, each with its index.
@@ -234,6 +254,7 @@ impl Model {
             Command::Show { trace, shown } => {
                 let index = self.trace(&trace)?;
                 self.shown[index] = shown;
+                self.colors.update(&self.shown);
                 if matches!(self.view_name(), ViewName::PoleZero) {
                     self.rederive();
                 }
@@ -460,6 +481,8 @@ impl Model {
         self.modified = modified(path);
         self.path = path.to_path_buf();
         self.capture_name = self.family[0].name.clone();
+        self.colors.rename(&self.names, &names);
+        self.colors.update(&shown);
         self.shown = shown;
         self.names = names;
         if !same {
