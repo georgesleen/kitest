@@ -45,6 +45,9 @@ pub struct Component {
     pub fields: BTreeMap<String, String>,
     /// Net name for each pin number that is connected.
     pub pins: BTreeMap<String, String>,
+    /// The sheet the part is placed on, as KiCad writes its path of sheet
+    /// names: `/` for the exported sheet, `/MCU/IO/` below it.
+    pub sheet: String,
     pub excluded_from_sim: bool,
     pub dnp: bool,
 }

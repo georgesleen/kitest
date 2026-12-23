@@ -374,6 +374,7 @@ mod tests {
                     ((index + 1).to_string(), (*net).to_owned())
                 })
                 .collect(),
+            sheet: "/".into(),
             excluded_from_sim: false,
             dnp: false,
         }

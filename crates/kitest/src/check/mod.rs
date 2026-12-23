@@ -16,7 +16,7 @@ use crate::kicad::{is_ground, is_spice_ground, node_name};
 use crate::{
     Backend, Check, Component, Config, ConfigError, Corner, Design, KicadError,
     ModelError, ModelLibrary, Net, Netlist, NetlistError, Ngspice, Power,
-    Probe, ProbeError, Signal, SupplyError, Tolerance, Tran, TranSource,
+    Probe, ProbeError, Scope, Signal, SupplyError, Tolerance, Tran, TranSource,
     Transient, export_design,
 };
 
@@ -141,7 +141,7 @@ pub fn check_project(path: &Path) -> Result<Report, CheckError> {
     let schematic = find_schematic(path)?;
     let directory = schematic.parent().unwrap_or(Path::new("."));
     let config = Config::for_project(directory)?;
-    let design = export_design(&schematic)?;
+    let design = export_design(&schematic, &Scope::Hierarchy)?;
     design.check(&config, &Ngspice::default())
 }
 

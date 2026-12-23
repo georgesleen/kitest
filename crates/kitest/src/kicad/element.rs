@@ -712,6 +712,7 @@ mod tests {
                 .iter()
                 .map(|pin| ((*pin).to_owned(), format!("n{pin}")))
                 .collect(),
+            sheet: "/".into(),
             excluded_from_sim: false,
             dnp: false,
         }

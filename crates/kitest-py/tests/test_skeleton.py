@@ -7,6 +7,7 @@ import kitest
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples" / "kicad"
 DIVIDER_SCH = EXAMPLES / "divider" / "divider.kicad_sch"
+HIERARCHY_SCH = EXAMPLES / "hierarchy" / "hierarchy.kicad_sch"
 COLPITTS_SCH = EXAMPLES / "colpitts" / "colpitts.kicad_sch"
 
 
@@ -112,3 +113,31 @@ def test_check_project_rejects_an_unreadable_expect(tmp_path):
     project = _colpitts_with_expect(tmp_path, "dc(near=3.7)")
     with pytest.raises(kitest.CheckError, match="PRB1 Expect: dc needs within="):
         kitest.check_project(str(project))
+
+
+def mid_volts(include) -> float:
+    design = kitest.export_design(str(HIERARCHY_SCH), include=include)
+    netlist = design.netlist().text()
+    supplies = [kitest.DcSupply("+5V", 5.0)]
+    return kitest.Ngspice().run_op(netlist, supplies).node("/MID").volts()
+
+
+def test_a_design_holds_only_its_own_sheet_by_default():
+    assert mid_volts(None) == pytest.approx(5.0)
+    assert mid_volts(["Load"]) == pytest.approx(2.5)
+
+
+def test_including_all_brings_in_the_part_without_a_model():
+    design = kitest.export_design(str(HIERARCHY_SCH), include="all")
+    with pytest.raises(kitest.NetlistError, match="U1"):
+        design.netlist()
+
+
+def test_an_unknown_sheet_lists_the_sheets():
+    with pytest.raises(kitest.KicadError, match="Load, Unmodelled"):
+        kitest.export_design(str(HIERARCHY_SCH), include=["Lod"])
+
+
+def test_include_takes_sheet_names_as_a_list():
+    with pytest.raises(ValueError, match=r'\["Load"\]'):
+        kitest.export_design(str(HIERARCHY_SCH), include="Load")

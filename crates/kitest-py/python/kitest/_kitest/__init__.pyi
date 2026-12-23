@@ -601,9 +601,15 @@ def check_project(project: builtins.str) -> Report:
     `.kicad_sch` file, against its `Expect` field.
     """
 
-def export_design(sch: builtins.str) -> Design:
+def export_design(sch: builtins.str, include: typing.Optional[builtins.str | typing.Sequence[builtins.str]] = None) -> Design:
     r"""
     Read the KiCad schematic at `sch` as kitest sees it.
+    
+    By default the design holds only the parts drawn on `sch` itself; a
+    sheet block on it is cut at its pins, whose nets stay as plain nodes.
+    `include` adds sheets below `sch`, each with the sheets below it, by
+    its path of sheet names such as `"MCU"` or `"MCU/IO"`; `"all"` adds
+    every sheet.
     """
 
 def version() -> builtins.str:

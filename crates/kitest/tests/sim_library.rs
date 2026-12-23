@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use kitest::{Config, ModelLibrary, Ngspice, export_design};
+use kitest::{Config, ModelLibrary, Ngspice, Scope, export_design};
 
 const COLPITTS: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/kicad/colpitts");
@@ -77,7 +77,7 @@ fn a_path_through_a_variable_only_kicad_sets_resolves_as_kicad_resolves_it() {
     let library = "${KICAD9_SYMBOL_DIR}/Simulation_SPICE.sp";
     add_model_fields(&sch, library, "kicad_builtin_vdiff");
 
-    let design = export_design(&sch).unwrap();
+    let design = export_design(&sch, &Scope::default()).unwrap();
     let q1 = design
         .components
         .iter()
@@ -92,7 +92,7 @@ fn a_path_through_a_variable_only_kicad_sets_resolves_as_kicad_resolves_it() {
 fn a_kicad_sim_library_model_drives_the_netlist_and_the_check() {
     let project = project_with_model_file();
     let sch = project.path().join("colpitts.kicad_sch");
-    let mut design = export_design(&sch).unwrap();
+    let mut design = export_design(&sch, &Scope::default()).unwrap();
     let probe = design
         .components
         .iter_mut()

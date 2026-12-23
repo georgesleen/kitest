@@ -217,6 +217,7 @@ mod tests {
             pins: net
                 .map(|net| BTreeMap::from([(PROBE_PIN.into(), net.into())]))
                 .unwrap_or_default(),
+            sheet: "/".into(),
             excluded_from_sim: false,
             dnp: false,
         }

@@ -87,6 +87,10 @@ fn component(comp: XmlNode) -> Result<Component, KicadError> {
         },
         fields: fields(comp)?,
         pins: BTreeMap::new(),
+        sheet: section(comp, "sheetpath")
+            .and_then(|path| path.attribute("names"))
+            .unwrap_or(super::scope::TOP_SHEET)
+            .to_owned(),
         excluded_from_sim: false,
         dnp: false,
         reference,
@@ -203,6 +207,7 @@ mod tests {
         <field name="Datasheet"/>
       </fields>
       <libsource lib="Transistor_BJT" part="2N3904" description="NPN"/>
+      <sheetpath names="/Amp/" tstamps="/1/"/>
     </comp>
     <comp ref="PRB1">
       <value>Probe</value>
@@ -248,6 +253,13 @@ mod tests {
         assert_eq!(q1.pins["1"], "/OUT");
         assert_eq!(q1.pins["2"], "Net-(Q1-B)");
         assert_eq!(q1.pins["3"], "VCC");
+    }
+
+    #[test]
+    fn reads_the_sheet_each_part_is_placed_on() {
+        let netlist = parse(EXPORT).expect("parses");
+        assert_eq!(netlist.components[0].sheet, "/Amp/");
+        assert_eq!(netlist.components[1].sheet, "/");
     }
 
     #[test]

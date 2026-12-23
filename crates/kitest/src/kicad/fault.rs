@@ -149,6 +149,7 @@ mod tests {
                 .iter()
                 .map(|(pin, net)| ((*pin).to_owned(), (*net).to_owned()))
                 .collect(),
+            sheet: "/".into(),
             excluded_from_sim: false,
             dnp: false,
         };

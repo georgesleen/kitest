@@ -15,8 +15,8 @@ use ::kitest::{
     Corner, Current, Data, DcSupply, Design, Faults, Frequency, Ltspice,
     ModelLibrary, Ngspice, OperatingPoint, Outcome, PartSettings, PoleZero,
     PoleZeroTrace, Position, Positions, Power, Probe, Pulse, Rail, RailKind,
-    Response, Signal, Sin, Spectra, Sweep, Tolerance, Tone, Tran, TranSource,
-    Transient, Voltage, VoltageOrigin,
+    Response, Scope, Signal, Sin, Spectra, Sweep, Tolerance, Tone, Tran,
+    TranSource, Transient, Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -27,12 +27,46 @@ fn version() -> &'static str {
 }
 
 /// Read the KiCad schematic at `sch` as kitest sees it.
+///
+/// By default the design holds only the parts drawn on `sch` itself; a
+/// sheet block on it is cut at its pins, whose nets stay as plain nodes.
+/// `include` adds sheets below `sch`, each with the sheets below it, by
+/// its path of sheet names such as `"MCU"` or `"MCU/IO"`; `"all"` adds
+/// every sheet.
 #[gen_stub_pyfunction(module = "kitest._kitest")]
 #[pyfunction]
-fn export_design(sch: &str) -> PyResult<PyDesign> {
-    ::kitest::export_design(Path::new(sch))
+#[pyo3(signature = (sch, include = None))]
+fn export_design(sch: &str, include: Option<IncludeArg>) -> PyResult<PyDesign> {
+    let scope = include.map_or(Ok(Scope::TopSheet), IncludeArg::into_scope)?;
+    ::kitest::export_design(Path::new(sch), &scope)
         .map(|inner| PyDesign { inner })
         .map_err(raise::<KicadError>)
+}
+
+/// The sheets a test includes as it writes them: `"all"`, or sheet names.
+#[derive(FromPyObject)]
+enum IncludeArg {
+    Sheets(Vec<String>),
+    Keyword(String),
+}
+
+pyo3_stub_gen::impl_stub_type!(IncludeArg = String | Vec<String>);
+
+impl IncludeArg {
+    /// The word that includes every sheet.
+    const ALL: &'static str = "all";
+
+    fn into_scope(self) -> PyResult<Scope> {
+        match self {
+            Self::Sheets(names) => Ok(Scope::Including(names)),
+            Self::Keyword(word) if word == Self::ALL => Ok(Scope::Hierarchy),
+            Self::Keyword(word) => {
+                Err(pyo3::exceptions::PyValueError::new_err(format!(
+                    "include is {word:?}; give \"all\", or a list of sheet names such as [\"{word}\"]"
+                )))
+            }
+        }
+    }
 }
 
 #[gen_stub_pyclass]

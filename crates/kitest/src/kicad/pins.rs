@@ -148,6 +148,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             pins: BTreeMap::new(),
+            sheet: "/".into(),
             excluded_from_sim: false,
             dnp: false,
         }

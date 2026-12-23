@@ -445,6 +445,7 @@ mod tests {
                 library: id,
                 fields: BTreeMap::new(),
                 pins: BTreeMap::from([(pin.into(), net.into())]),
+                sheet: "/".into(),
                 excluded_from_sim: false,
                 dnp: false,
             });

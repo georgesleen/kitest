@@ -23,7 +23,7 @@ pub use kicad::{
     Actuation, Component, Corner, Design, Fault, FaultError, Faults,
     KicadError, LibraryId, LibraryPart, LibraryPin, Net, Netlist, NetlistError,
     Node, PartSettings, PinGroups, PinKind, Position, PositionError, Positions,
-    Power, Probe, ProbeError, ProbeProblem, Rail, RailKind, SupplyError,
+    Power, Probe, ProbeError, ProbeProblem, Rail, RailKind, Scope, SupplyError,
     SupplyProblem, Temperatures, Transistor, VoltageOrigin, export_design,
     export_netlist,
 };

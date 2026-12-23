@@ -100,4 +100,20 @@ $ PYTHONPATH=crates/kitest-py/python python3
 COLPITTS_OUT [('VCC', 9.0)] False 10.1239 MHz is 1.8761 MHz from 12 MHz, outside ±2% (240 kHz), at a steady 3.024 V amplitude
 ```
 
+### Simulate part of a hierarchy
+
+`export_design` reads the parts drawn on the sheet that you name, not those
+on the sheets below it. The nets at each sheet block's pins stay as nodes,
+which the test can drive or read. `include` adds sheets by name, each with
+the sheets below it:
+
+```python
+design = kitest.export_design("board.kicad_sch")
+design = kitest.export_design("board.kicad_sch", include=["Power/5V Buck"])
+design = kitest.export_design("board.kicad_sch", include="all")
+```
+
+A part without a model matters only when its sheet is included. The `kitest`
+command always checks the whole hierarchy.
+
 The [Python API](../reference/python.md) lists every class and function.

@@ -1,10 +1,15 @@
 use kitest::{
-    Backend, CheckError, Config, Design, ModelLibrary, Ngspice, PinKind,
-    SupplyProblem, Tran, check_project, export_design, export_netlist,
+    Backend, CheckError, Config, DcSupply, Design, ModelLibrary, Ngspice,
+    PinKind, Scope, SupplyProblem, Tolerance, Tran, check_project,
+    export_design, export_netlist,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
 
+const HIERARCHY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/kicad/hierarchy/hierarchy.kicad_sch"
+);
 const DIVIDER: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/kicad/divider");
 const COLPITTS: &str =
@@ -72,9 +77,11 @@ fn parts_list(design: &Design) -> Vec<(&str, &str, String)> {
 
 #[test]
 fn reads_the_divider_as_drawn() {
-    let design =
-        export_design(Path::new(&format!("{DIVIDER}/divider.kicad_sch")))
-            .unwrap();
+    let design = export_design(
+        Path::new(&format!("{DIVIDER}/divider.kicad_sch")),
+        &Scope::default(),
+    )
+    .unwrap();
     use PinKind::Passive as P;
 
     assert_eq!(design.rails, ["+5V", "GND"]);
@@ -97,9 +104,11 @@ fn reads_the_divider_as_drawn() {
 
 #[test]
 fn reads_the_colpitts_as_drawn() {
-    let design =
-        export_design(Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")))
-            .unwrap();
+    let design = export_design(
+        Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")),
+        &Scope::default(),
+    )
+    .unwrap();
     use PinKind::{Input as I, Passive as P};
 
     assert_eq!(design.rails, ["GND", "VCC"]);
@@ -175,9 +184,11 @@ fn reads_the_colpitts_as_drawn() {
 
 #[test]
 fn the_drawn_colpitts_oscillates_from_its_own_netlist() {
-    let design =
-        export_design(Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")))
-            .unwrap();
+    let design = export_design(
+        Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")),
+        &Scope::default(),
+    )
+    .unwrap();
     let config = Config::for_project(Path::new(COLPITTS)).expect("config");
     let netlist = design
         .netlist(&[ModelLibrary::bundled()])
@@ -206,9 +217,11 @@ fn the_drawn_colpitts_oscillates_from_its_own_netlist() {
 
 #[test]
 fn the_colpitts_without_a_vcc_voltage_says_what_to_add() {
-    let design =
-        export_design(Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")))
-            .unwrap();
+    let design = export_design(
+        Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")),
+        &Scope::default(),
+    )
+    .unwrap();
     let error = design.power(&BTreeMap::new()).unwrap_err();
 
     assert!(matches!(
@@ -222,9 +235,11 @@ fn the_colpitts_without_a_vcc_voltage_says_what_to_add() {
 
 #[test]
 fn the_drawn_colpitts_probe_is_read_by_name() {
-    let design =
-        export_design(Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")))
-            .unwrap();
+    let design = export_design(
+        Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")),
+        &Scope::default(),
+    )
+    .unwrap();
     let probe = design.probe("COLPITTS_OUT").expect("probe read");
 
     assert_eq!(probe.reference(), "PRB1");
@@ -234,9 +249,11 @@ fn the_drawn_colpitts_probe_is_read_by_name() {
 
 /// The colpitts design with probe PRB1's Expect field set to `expect`.
 fn colpitts_expecting(expect: &str) -> kitest::Design {
-    let mut design =
-        export_design(Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")))
-            .unwrap();
+    let mut design = export_design(
+        Path::new(&format!("{COLPITTS}/colpitts.kicad_sch")),
+        &Scope::default(),
+    )
+    .unwrap();
     let probe = design
         .components
         .iter_mut()
@@ -352,4 +369,30 @@ fn checking_the_project_directory_finds_its_schematic() {
     assert_eq!(report.outcomes.len(), 1);
     assert_eq!(report.outcomes[0].check, None);
     assert!(report.passed());
+}
+
+#[test]
+fn a_sheet_is_simulated_without_the_sheets_below_it() {
+    let sch = Path::new(HIERARCHY);
+    let design = export_design(sch, &Scope::TopSheet).unwrap();
+    let netlist = design.netlist(&[]).unwrap();
+    let supplies = [DcSupply::new("+5V", 5.0)];
+    let op = Ngspice::default().run_op(&netlist.text, &supplies).unwrap();
+    let unloaded = op.node("/MID").unwrap();
+    assert!(unloaded.near(5.0, Tolerance::Abs(1e-6)));
+
+    let scope = Scope::Including(vec!["Load".into()]);
+    let design = export_design(sch, &scope).unwrap();
+    let netlist = design.netlist(&[]).unwrap();
+    let op = Ngspice::default().run_op(&netlist.text, &supplies).unwrap();
+    let loaded = op.node("/MID").unwrap();
+    assert!(loaded.near(2.5, Tolerance::Abs(1e-6)));
+}
+
+#[test]
+fn a_part_without_a_model_matters_only_when_its_sheet_is_in_scope() {
+    let design =
+        export_design(Path::new(HIERARCHY), &Scope::Hierarchy).unwrap();
+    let error = design.netlist(&[]).unwrap_err();
+    assert!(error.to_string().contains("U1"), "{error}");
 }

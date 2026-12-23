@@ -10,6 +10,7 @@ mod pins;
 mod probe;
 mod rail;
 mod schematic;
+mod scope;
 mod sexpr;
 mod supplies;
 mod terminals;
@@ -29,6 +30,7 @@ pub use netlist::{Netlist, NetlistError, PartSettings, Transistor};
 pub(crate) use node::node_name;
 pub use probe::{Probe, ProbeError, ProbeProblem};
 pub(crate) use rail::{is_ground, is_spice_ground};
+pub use scope::Scope;
 use sexpr::SexpError;
 pub use terminals::PinGroups;
 pub use thermistor::Temperatures;
@@ -51,8 +53,9 @@ pub fn export_netlist(sch: &Path) -> Result<String, KicadError> {
     Ok(strip_end(&netlist).to_owned())
 }
 
-/// Export the schematic at `sch` as kitest reads it.
-pub fn export_design(sch: &Path) -> Result<Design, KicadError> {
+/// Export the schematic at `sch` as kitest reads it, limited to the sheets
+/// `scope` keeps.
+pub fn export_design(sch: &Path, scope: &Scope) -> Result<Design, KicadError> {
     let xml::Export {
         mut components,
         mut parts,
@@ -72,12 +75,13 @@ pub fn export_design(sch: &Path) -> Result<Design, KicadError> {
     }
     resolve_through_kicad(sch, &mut components, &mut parts);
 
-    Ok(Design {
+    Design {
         components,
         parts,
         nets,
         rails: facts.rails.into_iter().collect(),
-    })
+    }
+    .scoped(scope)
 }
 
 /// Rewrite a `Sim.Library` field as the absolute path KiCad would open:
@@ -253,6 +257,13 @@ pub enum KicadError {
     #[error("kicadxml export is malformed: {0}")]
     MalformedExport(String),
 
+    #[error(
+        "no sheet {sheet:?} holds a part of this design; name a sheet by its \
+         path of sheet names below the exported sheet, one of: {}",
+        known.join(", ")
+    )]
+    UnknownSheet { sheet: String, known: Vec<String> },
+
     #[error("could not read schematic {path}")]
     ReadSchematic {
         path: PathBuf,
@@ -312,7 +323,8 @@ mod tests {
 
         for err in [
             export_netlist(&sch).expect_err("schematic is missing"),
-            export_design(&sch).expect_err("schematic is missing"),
+            export_design(&sch, &Scope::default())
+                .expect_err("schematic is missing"),
         ] {
             assert!(
                 matches!(&err, KicadError::MissingSchematic { path } if *path == sch),

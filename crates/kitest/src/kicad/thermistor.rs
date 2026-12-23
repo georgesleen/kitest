@@ -114,6 +114,7 @@ mod tests {
                 .zip(["a", "b", "c"])
                 .map(|(number, net)| (number.clone(), net.to_owned()))
                 .collect(),
+            sheet: "/".into(),
             excluded_from_sim: false,
             dnp: false,
         };
