@@ -100,6 +100,13 @@ impl AcSupply {
     }
 }
 
+impl From<&DcSupply> for AcSupply {
+    /// The same bias, with no small signal on it.
+    fn from(supply: &DcSupply) -> Self {
+        Self::new(&supply.node).bias(supply.volts).magnitude(0.0)
+    }
+}
+
 impl Stimulus for AcSupply {
     fn node(&self) -> &str {
         &self.node

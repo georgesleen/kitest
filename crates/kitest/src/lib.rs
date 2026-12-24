@@ -21,12 +21,12 @@ pub use check::{
 pub use config::{CONFIG_FILE, Config, ConfigError};
 pub use directives::{Ac, Sweep, Tran};
 pub use kicad::{
-    Actuation, Component, Corner, Design, Deviations, Fault, FaultError,
-    Faults, KicadError, LibraryId, LibraryPart, LibraryPin, Net, Netlist,
-    NetlistError, Node, PartSettings, PinGroups, PinKind, Position,
-    PositionError, Positions, Power, Probe, ProbeError, ProbeProblem, Rail,
-    RailKind, Scope, SupplyError, SupplyProblem, Temperatures, Transistor,
-    VoltageOrigin, export_design, export_netlist,
+    Actuation, Component, Connections, Corner, Design, Deviations, Fault,
+    FaultError, Faults, KicadError, LibraryId, LibraryPart, LibraryPin, Net,
+    Netlist, NetlistError, Node, PartSettings, Pin, PinError, PinGroups,
+    PinKind, Position, PositionError, Positions, Power, Probe, ProbeError,
+    ProbeProblem, Rail, RailKind, Scope, SupplyError, SupplyProblem,
+    Temperatures, Transistor, VoltageOrigin, export_design, export_netlist,
 };
 pub use kitest_scope::{
     AcTrace, Capture, ComplexPoint, Data, Expectation as ScopeExpectation,
@@ -34,7 +34,7 @@ pub use kitest_scope::{
 };
 pub use models::{ModelEntry, ModelError, ModelKind, ModelLibrary};
 pub use sim::{
-    Backend, Drive, Location, Ltspice, LtspiceError, Ngspice, NgspiceError,
-    Session, SessionError,
+    Backend, Drive, LOOP_GAIN, Location, LoopCut, Ltspice, LtspiceError,
+    Ngspice, NgspiceError, Session, SessionError,
 };
 pub use stimulus::{AcSupply, DcSupply, Pulse, Sin, TranSource};

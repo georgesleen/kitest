@@ -195,7 +195,7 @@ class Design:
         r"""
         Net names created by power symbols, sorted.
         """
-    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, faults: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, deviations: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None) -> Netlist:
+    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, faults: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, deviations: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, connections: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> Netlist:
         r"""
         The SPICE netlist, binding models from the library files at
         `libraries` first and the bundled library after them.
@@ -213,6 +213,9 @@ class Design:
         `deviations` moves resistors, capacitors and inductors from their
         Value by reference, as a fraction: `0.01` is 1 % above. Others are at
         their Value.
+        
+        `connections` moves pins, each written as `"R34.1"`, to a net or to a
+        new node. Others are on their net.
         """
     def probes(self) -> builtins.list[Probe]:
         r"""
@@ -257,6 +260,14 @@ class Ltspice:
     def __new__(cls, binary: typing.Optional[builtins.str] = None) -> Ltspice: ...
     def run_op(self, netlist: builtins.str, supplies: typing.Sequence[DcSupply]) -> OperatingPoint: ...
     def run_ac(self, netlist: builtins.str, supplies: typing.Sequence[AcSupply], params: Ac) -> Spectra: ...
+    def run_loop_gain(self, netlist: builtins.str, supplies: typing.Sequence[DcSupply], params: Ac, *, output: builtins.str, input: builtins.str) -> Spectra:
+        r"""
+        The gain around a negative feedback loop, as the node `loop_gain`, at
+        the closed loop's operating point.
+        
+        The netlist must leave the loop open between `output`, where its
+        signal arrives, and `input`, where the signal goes on.
+        """
     def run_tran(self, netlist: builtins.str, sources: typing.Sequence[TranSource], params: Tran) -> Transient: ...
 
 class ModelError(KitestError):
@@ -287,6 +298,14 @@ class Ngspice:
     def __new__(cls) -> Ngspice: ...
     def run_op(self, netlist: builtins.str, supplies: typing.Sequence[DcSupply]) -> OperatingPoint: ...
     def run_ac(self, netlist: builtins.str, supplies: typing.Sequence[AcSupply], params: Ac) -> Spectra: ...
+    def run_loop_gain(self, netlist: builtins.str, supplies: typing.Sequence[DcSupply], params: Ac, *, output: builtins.str, input: builtins.str) -> Spectra:
+        r"""
+        The gain around a negative feedback loop, as the node `loop_gain`, at
+        the closed loop's operating point.
+        
+        The netlist must leave the loop open between `output`, where its
+        signal arrives, and `input`, where the signal goes on.
+        """
     def run_tran(self, netlist: builtins.str, sources: typing.Sequence[TranSource], params: Tran) -> Transient: ...
 
 @typing.final

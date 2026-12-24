@@ -12,11 +12,11 @@ use pyo3_stub_gen::derive::{
 
 use ::kitest::{
     Ac, AcSupply, Actuation, Backend, Capture, Check, ComplexPoint, Config,
-    Corner, Current, Data, DcSupply, Design, Faults, Frequency, Ltspice,
-    ModelLibrary, Ngspice, OperatingPoint, Outcome, PartSettings, PoleZero,
-    PoleZeroTrace, Position, Positions, Power, Probe, Pulse, Rail, RailKind,
-    Response, Scope, Signal, Sin, Spectra, Sweep, Tolerance, Tone, Tran,
-    TranSource, Transient, Voltage, VoltageOrigin,
+    Connections, Corner, Current, Data, DcSupply, Design, Faults, Frequency,
+    LoopCut, Ltspice, ModelLibrary, Ngspice, OperatingPoint, Outcome,
+    PartSettings, PoleZero, PoleZeroTrace, Position, Positions, Power, Probe,
+    Pulse, Rail, RailKind, Response, Scope, Signal, Sin, Spectra, Sweep,
+    Tolerance, Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -99,7 +99,10 @@ impl PyDesign {
     /// `deviations` moves resistors, capacitors and inductors from their
     /// Value by reference, as a fraction: `0.01` is 1 % above. Others are at
     /// their Value.
-    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None, faults = None, deviations = None))]
+    ///
+    /// `connections` moves pins, each written as `"R34.1"`, to a net or to a
+    /// new node. Others are on their net.
+    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None, faults = None, deviations = None, connections = None))]
     fn netlist(
         &self,
         libraries: Vec<String>,
@@ -107,6 +110,7 @@ impl PyDesign {
         temperatures: Option<BTreeMap<String, f64>>,
         faults: Option<BTreeMap<String, String>>,
         deviations: Option<BTreeMap<String, f64>>,
+        connections: Option<BTreeMap<String, String>>,
     ) -> PyResult<PyNetlist> {
         let mut loaded = libraries
             .iter()
@@ -126,11 +130,17 @@ impl PyDesign {
             .into_iter()
             .map(|(reference, fault)| Ok((reference, parse(&fault)?)))
             .collect::<PyResult<Faults>>()?;
+        let connections = connections
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(pin, node)| Ok((parse(&pin)?, node)))
+            .collect::<PyResult<Connections>>()?;
         let settings = PartSettings {
             positions,
             temperatures: temperatures.unwrap_or_default(),
             faults,
             deviations: deviations.unwrap_or_default(),
+            connections,
         };
         let netlist = self
             .inner
@@ -941,6 +951,29 @@ impl PyNgspice {
         Ok(PySpectra { inner: spectra })
     }
 
+    /// The gain around a negative feedback loop, as the node `loop_gain`, at
+    /// the closed loop's operating point.
+    ///
+    /// The netlist must leave the loop open between `output`, where its
+    /// signal arrives, and `input`, where the signal goes on.
+    #[pyo3(signature = (netlist, supplies, params, *, output, input))]
+    fn run_loop_gain(
+        &self,
+        netlist: &str,
+        supplies: Vec<PyDcSupply>,
+        params: PyAc,
+        output: String,
+        input: String,
+    ) -> PyResult<PySpectra> {
+        run_loop_gain(
+            &self.inner,
+            netlist,
+            supplies,
+            params,
+            &LoopCut { output, input },
+        )
+    }
+
     fn run_tran(
         &self,
         netlist: &str,
@@ -1005,6 +1038,29 @@ impl PyLtspice {
         Ok(PySpectra { inner: spectra })
     }
 
+    /// The gain around a negative feedback loop, as the node `loop_gain`, at
+    /// the closed loop's operating point.
+    ///
+    /// The netlist must leave the loop open between `output`, where its
+    /// signal arrives, and `input`, where the signal goes on.
+    #[pyo3(signature = (netlist, supplies, params, *, output, input))]
+    fn run_loop_gain(
+        &self,
+        netlist: &str,
+        supplies: Vec<PyDcSupply>,
+        params: PyAc,
+        output: String,
+        input: String,
+    ) -> PyResult<PySpectra> {
+        run_loop_gain(
+            &self.inner,
+            netlist,
+            supplies,
+            params,
+            &LoopCut { output, input },
+        )
+    }
+
     fn run_tran(
         &self,
         netlist: &str,
@@ -1019,6 +1075,21 @@ impl PyLtspice {
             .map_err(raise::<SimulationError>)?;
         Ok(PyTransient { inner: transient })
     }
+}
+
+fn run_loop_gain<B: Backend>(
+    backend: &B,
+    netlist: &str,
+    supplies: Vec<PyDcSupply>,
+    params: PyAc,
+    cut: &LoopCut,
+) -> PyResult<PySpectra> {
+    let supplies: Vec<DcSupply> =
+        supplies.into_iter().map(|s| s.inner).collect();
+    backend
+        .run_loop_gain(netlist, &supplies, params.inner, cut)
+        .map(|inner| PySpectra { inner })
+        .map_err(raise::<SimulationError>)
 }
 
 /// A Python exception in `kitest._kitest` whose stub names its base by module.
