@@ -1,0 +1,20 @@
+* half-bridge of power MOSFETs whose high side turns on into 30 A at 100 ns
+* nodes: vin (bus), sw (output)
+LBUS vin bus 5n
+XHI bus gh sw fet
+XLO sw gl 0 fet
+ILOAD sw 0 30
+VGH ghd sw PWL(0 0 100n 0 105n 10)
+RGH ghd gh 5
+VGL gld 0 PWL(0 10 20n 10 25n 0)
+RGL gld gl 5
+.subckt fet d g s
+LG g gl 1.4358n
+RG gl gi 0.1
+LS s si 0.2348n
+RD d di 0.05m
+M1 di gi si power
+.ends
+.model power VDMOS(VTO=2.33 KP=355 RD=0.49m RS=0.32m RG=0.95 CGS=3.5n
++ CGDMAX=2.55n CGDMIN=100p A=0.9 CJO=7.9n M=0.45 VJ=0.8 IS=2e-10 N=1.05
++ RB=2m TT=10n)

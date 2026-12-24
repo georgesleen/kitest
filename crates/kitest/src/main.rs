@@ -349,6 +349,7 @@ mod tests {
                     time: vec![0.0, 1.0],
                     volts: vec![0.0, 1.0],
                     expected_hertz: 1000.0,
+                    caution: None,
                 }),
             }],
         };

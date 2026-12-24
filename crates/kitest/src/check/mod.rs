@@ -68,6 +68,7 @@ pub struct Outcome {
     pub check: Option<Check>,
     /// For a failed check, what the corner's operating point says about it:
     /// the probe net's bias, each transistor's bias, and undriven supplies.
+    /// For any check, the caution of the transient it ran on.
     pub diagnosis: Vec<String>,
     /// The probe's net over an oscillation check's final run.
     pub waveform: Option<Waveform>,
@@ -80,6 +81,8 @@ pub struct Waveform {
     pub volts: Vec<f64>,
     /// The frequency the check expected, in hertz.
     pub expected_hertz: f64,
+    /// What to know before trusting the run.
+    pub caution: Option<String>,
 }
 
 impl Outcome {
@@ -291,7 +294,7 @@ fn check_corner<B: Backend>(
             },
         };
         let failed = check.as_ref().is_some_and(|check| !check.passed());
-        let diagnosis = if failed {
+        let mut diagnosis = if failed {
             if op.is_none() {
                 op =
                     Some(backend.run_op(&netlist.text, &corner.dc_supplies())?);
@@ -304,6 +307,11 @@ fn check_corner<B: Backend>(
         } else {
             Vec::new()
         };
+        diagnosis.extend(
+            waveform
+                .as_ref()
+                .and_then(|waveform| waveform.caution.clone()),
+        );
         outcomes.push(Outcome {
             probe: probe.name().to_owned(),
             reference: probe.reference().to_owned(),
@@ -471,11 +479,13 @@ fn percent(fraction: f64) -> String {
 
 /// `net`'s waveform out of `result`, a run expecting `near` hertz.
 fn waveform(result: Transient, net: &Net, near: f64) -> Option<Waveform> {
+    let caution = result.caution();
     let (time, volts) = result.into_node(&net.name)?;
     Some(Waveform {
         time,
         volts,
         expected_hertz: near,
+        caution,
     })
 }
 
