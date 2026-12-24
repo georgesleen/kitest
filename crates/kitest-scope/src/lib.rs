@@ -237,6 +237,49 @@ impl Capture {
         }
     }
 
+    /// Add a trace named `name`: the trace `positive` less the trace
+    /// `negative`.
+    ///
+    /// # Errors
+    ///
+    /// When either trace is absent, `name` is taken, or the capture has poles
+    /// and zeros.
+    pub fn add_between(
+        &mut self,
+        name: &str,
+        positive: &str,
+        negative: &str,
+    ) -> Result<(), TraceError> {
+        let index = |wanted: &str| {
+            self.trace_names().iter().position(|name| *name == wanted)
+        };
+        if index(name).is_some() {
+            return Err(TraceError::Taken(name.to_owned()));
+        }
+        let find = |wanted: &str| {
+            index(wanted).ok_or_else(|| TraceError::Absent(wanted.to_owned()))
+        };
+        let (positive, negative) = (find(positive)?, find(negative)?);
+        let name = name.to_owned();
+        match &mut self.data {
+            Data::Transient { traces, .. } => {
+                let (positive, negative) =
+                    (&traces[positive].values, &traces[negative].values);
+                let values = difference(positive, negative);
+                traces.push(Trace { name, values });
+            }
+            Data::Ac { traces, .. } => {
+                let (positive, negative) =
+                    (&traces[positive], &traces[negative]);
+                let re = difference(&positive.re, &negative.re);
+                let im = difference(&positive.im, &negative.im);
+                traces.push(AcTrace { name, re, im });
+            }
+            Data::PoleZero { .. } => return Err(TraceError::PoleZero),
+        }
+        Ok(())
+    }
+
     /// Every trace has one value per point of the axis, and every expectation
     /// and shown name is a trace.
     fn check(&self) -> Result<(), FileError> {
@@ -275,6 +318,26 @@ impl Capture {
             None => Ok(()),
         }
     }
+}
+
+/// Each of `values` less the one at its place in `others`.
+fn difference(values: &[f64], others: &[f64]) -> Vec<f64> {
+    values
+        .iter()
+        .zip(others)
+        .map(|(value, other)| value - other)
+        .collect()
+}
+
+/// Why a trace could not be added to a capture.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TraceError {
+    #[error("capture has no trace {0}")]
+    Absent(String),
+    #[error("capture already has a trace {0}")]
+    Taken(String),
+    #[error("a pole-zero capture has no voltages to subtract")]
+    PoleZero,
 }
 
 /// Why a scope file could not be written or read.
@@ -467,5 +530,38 @@ mod tests {
         let path2 = dir.path().join("step.json");
         tran.save(&path2).unwrap();
         assert_eq!(Capture::load(&path2).unwrap(), tran);
+    }
+
+    #[test]
+    fn a_difference_is_a_trace_of_its_own() {
+        let mut capture = bode();
+        let Data::Ac { traces, .. } = &mut capture.data else {
+            panic!("a Bode capture");
+        };
+        traces.push(AcTrace {
+            name: "ref".into(),
+            re: vec![0.25, 0.25],
+            im: vec![0.5, 0.0],
+        });
+        capture.add_between("error", "vout", "ref").unwrap();
+        let Data::Ac { traces, .. } = &capture.data else {
+            panic!("a Bode capture");
+        };
+        assert_eq!(traces[2].re, [0.75, 0.25]);
+        assert_eq!(traces[2].im, [-0.5, -0.5]);
+    }
+
+    #[test]
+    fn a_difference_needs_a_new_name_and_two_traces() {
+        let mut capture = bode();
+        assert_eq!(
+            capture.add_between("vout", "vout", "vout"),
+            Err(TraceError::Taken("vout".into()))
+        );
+        assert_eq!(
+            capture.add_between("error", "vout", "ref"),
+            Err(TraceError::Absent("ref".into()))
+        );
+        assert_eq!(capture, bode());
     }
 }

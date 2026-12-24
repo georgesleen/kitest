@@ -30,7 +30,7 @@ pub use kicad::{
 };
 pub use kitest_scope::{
     AcTrace, Capture, ComplexPoint, Data, Expectation as ScopeExpectation,
-    FileError as ScopeFileError, PoleZeroTrace, Region, Trace,
+    FileError as ScopeFileError, PoleZeroTrace, Region, Trace, TraceError,
 };
 pub use models::{ModelEntry, ModelError, ModelKind, ModelLibrary};
 pub use sim::{

@@ -602,6 +602,23 @@ impl PyCapture {
         Ok(())
     }
 
+    /// Add a trace named `name`: the voltage of `positive` above `negative`.
+    ///
+    /// Raises `ValueError` if the capture lacks either trace or already has
+    /// `name`.
+    fn add_between(
+        &mut self,
+        name: &str,
+        positive: &str,
+        negative: &str,
+    ) -> PyResult<()> {
+        let (positive, negative) =
+            (self.resolve(positive)?, self.resolve(negative)?);
+        self.inner
+            .add_between(&::kitest::node_key(name), &positive, &negative)
+            .map_err(raise::<pyo3::exceptions::PyValueError>)
+    }
+
     /// Save the capture as versioned JSON.
     fn save(&self, path: &str) -> PyResult<()> {
         self.inner.save(Path::new(path)).map_err(|error| {
@@ -850,6 +867,16 @@ impl PyOperatingPoint {
             .ok_or_else(|| missing_node(node, &self.inner.nodes()))
     }
 
+    /// The voltage of `positive` above `negative`.
+    fn between(&self, positive: &str, negative: &str) -> PyResult<PyVoltage> {
+        self.inner
+            .between(positive, negative)
+            .map(|inner| PyVoltage { inner })
+            .ok_or_else(|| {
+                missing_of([positive, negative], &self.inner.nodes())
+            })
+    }
+
     fn nodes(&self) -> Vec<String> {
         self.inner.nodes().into_iter().map(String::from).collect()
     }
@@ -1067,6 +1094,14 @@ fn missing_node(node: &str, known: &[&str]) -> PyErr {
         "no node {node:?}; known: {}",
         known.join(", ")
     ))
+}
+
+/// The error for the first of `nodes` that is not in `known`.
+fn missing_of(nodes: [&str; 2], known: &[&str]) -> PyErr {
+    let absent =
+        |node: &&str| !known.contains(&::kitest::node_key(node).as_str());
+    let node = nodes.into_iter().find(absent).unwrap_or(nodes[0]);
+    missing_node(node, known)
 }
 
 fn empty_response() -> PyErr {
@@ -1308,6 +1343,15 @@ impl PyTran {
 struct PySignal {
     time: Vec<f64>,
     values: Vec<f64>,
+}
+
+impl From<&Signal<'_>> for PySignal {
+    fn from(signal: &Signal<'_>) -> Self {
+        Self {
+            time: signal.time().to_vec(),
+            values: signal.values().to_vec(),
+        }
+    }
 }
 
 #[gen_stub_pymethods]
@@ -1615,6 +1659,15 @@ impl PyResponse {
 }
 
 impl PyResponse {
+    /// `response`, read from `trace`.
+    fn new(trace: &str, response: &Response<'_>) -> Self {
+        Self {
+            trace: ::kitest::node_key(trace),
+            frequency: response.frequency().to_vec(),
+            values: response.values().to_vec(),
+        }
+    }
+
     /// The crossover in Hz, and the phase margin there in degrees.
     fn margin(&self) -> PyResult<(f64, f64)> {
         Response::new(&self.frequency, &self.values)
@@ -1639,11 +1692,18 @@ impl PyTransient {
     fn node(&self, node: &str) -> PyResult<PySignal> {
         self.inner
             .node(node)
-            .map(|s| PySignal {
-                time: s.time().to_vec(),
-                values: s.values().to_vec(),
-            })
+            .map(|signal| PySignal::from(&signal))
             .ok_or_else(|| missing_node(node, &self.inner.nodes()))
+    }
+
+    /// The voltage of `positive` above `negative`.
+    fn between(&self, positive: &str, negative: &str) -> PyResult<PySignal> {
+        self.inner
+            .between(positive, negative)
+            .map(|signal| PySignal::from(&signal))
+            .ok_or_else(|| {
+                missing_of([positive, negative], &self.inner.nodes())
+            })
     }
 
     fn nodes(&self) -> Vec<String> {
@@ -1670,12 +1730,20 @@ impl PySpectra {
     fn node(&self, node: &str) -> PyResult<PyResponse> {
         self.inner
             .node(node)
-            .map(|r| PyResponse {
-                trace: ::kitest::node_key(node),
-                frequency: r.frequency().to_vec(),
-                values: r.values().to_vec(),
-            })
+            .map(|response| PyResponse::new(node, &response))
             .ok_or_else(|| missing_node(node, &self.inner.nodes()))
+    }
+
+    /// The response of `positive` above `negative`.
+    fn between(&self, positive: &str, negative: &str) -> PyResult<PyResponse> {
+        self.inner
+            .between(positive, negative)
+            .map(|response| {
+                PyResponse::new(&format!("{positive}-{negative}"), &response)
+            })
+            .ok_or_else(|| {
+                missing_of([positive, negative], &self.inner.nodes())
+            })
     }
 
     fn nodes(&self) -> Vec<String> {

@@ -22,6 +22,7 @@ pub use tone::Tone;
 pub use voltage::Voltage;
 
 use std::collections::BTreeMap;
+use std::ops::Sub;
 
 use kitest_scope::{AcTrace, Capture, Data, Trace};
 
@@ -77,6 +78,13 @@ impl OperatingPoint {
         Some(Voltage::new(self.voltages.get(&key(node)).copied()?))
     }
 
+    /// DC voltage of `positive` above `negative`, or `None` if either node is
+    /// absent.
+    pub fn between(&self, positive: &str, negative: &str) -> Option<Voltage> {
+        let (positive, negative) = (self.node(positive)?, self.node(negative)?);
+        Some(Voltage::new(positive.volts() - negative.volts()))
+    }
+
     /// The node names present in the result.
     pub fn nodes(&self) -> Vec<&str> {
         self.voltages.keys().map(String::as_str).collect()
@@ -112,6 +120,20 @@ impl Transient {
     /// that node is absent.
     pub fn node(&self, node: &str) -> Option<Signal<'_>> {
         Some(Signal::new(&self.time, self.signals.get(&key(node))?))
+    }
+
+    /// Waveform of `positive` above `negative`, or `None` if either node is
+    /// absent.
+    pub fn between(
+        &self,
+        positive: &str,
+        negative: &str,
+    ) -> Option<Signal<'_>> {
+        let (positive, negative) = (self.node(positive)?, self.node(negative)?);
+        Some(Signal::new(
+            &self.time,
+            difference(positive.values(), negative.values()),
+        ))
     }
 
     /// The time axis and `node`'s values, consuming the result, or `None`
@@ -174,6 +196,20 @@ impl Spectra {
         ))
     }
 
+    /// Response of `positive` above `negative`, or `None` if either node is
+    /// absent.
+    pub fn between(
+        &self,
+        positive: &str,
+        negative: &str,
+    ) -> Option<Response<'_>> {
+        let (positive, negative) = (self.node(positive)?, self.node(negative)?);
+        Some(Response::new(
+            &self.frequency,
+            difference(positive.values(), negative.values()),
+        ))
+    }
+
     /// The node names present in the result.
     pub fn nodes(&self) -> Vec<&str> {
         self.signals.keys().map(String::as_str).collect()
@@ -197,6 +233,15 @@ impl Spectra {
             },
         )
     }
+}
+
+/// Each of `values` less the one at its place in `others`.
+fn difference<T: Copy + Sub<Output = T>>(values: &[T], others: &[T]) -> Vec<T> {
+    values
+        .iter()
+        .zip(others)
+        .map(|(value, other)| *value - *other)
+        .collect()
 }
 
 /// The result key for `node`: ngspice lowercases node names, and a schematic

@@ -1,5 +1,7 @@
 //! Time-domain waveform view and its assertions.
 
+use std::borrow::Cow;
+
 use kitest_measure::Curve;
 
 use super::check::si;
@@ -18,12 +20,15 @@ pub struct NoCrossing {
 /// A time-domain waveform: real values over a time axis.
 pub struct Signal<'a> {
     time: &'a [f64],
-    values: &'a [f64],
+    values: Cow<'a, [f64]>,
 }
 
 impl<'a> Signal<'a> {
-    pub fn new(time: &'a [f64], values: &'a [f64]) -> Self {
-        Self { time, values }
+    pub fn new(time: &'a [f64], values: impl Into<Cow<'a, [f64]>>) -> Self {
+        Self {
+            time,
+            values: values.into(),
+        }
     }
 
     /// The time axis, in seconds.
@@ -33,7 +38,7 @@ impl<'a> Signal<'a> {
 
     /// The sampled values.
     pub fn values(&self) -> &[f64] {
-        self.values
+        &self.values
     }
 
     /// The strongest sinusoid in this waveform.
@@ -153,8 +158,8 @@ impl<'a> Signal<'a> {
             })
     }
 
-    fn curve(&self) -> Curve<'a> {
-        Curve::new(self.time, self.values)
+    fn curve(&self) -> Curve<'_> {
+        Curve::new(self.time, &self.values)
     }
 }
 

@@ -205,6 +205,7 @@ Python uses the same format:
 capture = result.capture("step-response")  # Transient or Spectra
 capture.expect("vout", check)
 capture.show("vin")
+capture.add_between("vgs", "gate", "source")
 capture.save("step-response.json")
 ```
 
@@ -212,7 +213,10 @@ capture.save("step-response.json")
 check. It raises `ValueError` for an unknown trace or a check with no drawable
 region. `show(*traces)` names traces to show when the capture opens, beside
 those with expectations. Without it, a capture shows the inputs that change
-with time. `show` raises `ValueError` for an unknown trace. Save errors raise `OSError`. Python's separate
+with time. `show` raises `ValueError` for an unknown trace.
+`add_between(name, positive, negative)` adds the voltage between two traces as
+a trace of its own; `result.between(positive, negative)` gives the same voltage
+to check. It raises `ValueError` for an unknown trace or a name in use. Save errors raise `OSError`. Python's separate
 `kitest.scope(result, *nodes, save=None, title=None)` is a matplotlib transient
 plotter, not the `kitest-scope` application or its socket API; it requires the
 optional plotting dependency and does not attach these expectation overlays.

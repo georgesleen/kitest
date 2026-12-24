@@ -1,19 +1,27 @@
 //! Frequency-domain response view and its assertions.
 
+use std::borrow::Cow;
+
 use num_complex::Complex64;
 
 /// A frequency-domain response: complex values over a (real) frequency axis.
 pub struct Response<'a> {
     frequency: &'a [f64],
-    values: &'a [Complex64],
+    values: Cow<'a, [Complex64]>,
 }
 
 impl<'a> Response<'a> {
     /// Decibels per decade of amplitude ratio.
     const DB_PER_DECADE: f64 = 20.0;
 
-    pub fn new(frequency: &'a [f64], values: &'a [Complex64]) -> Self {
-        Self { frequency, values }
+    pub fn new(
+        frequency: &'a [f64],
+        values: impl Into<Cow<'a, [Complex64]>>,
+    ) -> Self {
+        Self {
+            frequency,
+            values: values.into(),
+        }
     }
 
     /// The frequency axis, in Hz.
@@ -23,7 +31,7 @@ impl<'a> Response<'a> {
 
     /// The complex response values.
     pub fn values(&self) -> &[Complex64] {
-        self.values
+        &self.values
     }
 
     /// Index of the sweep point whose frequency is nearest `frequency` Hz.

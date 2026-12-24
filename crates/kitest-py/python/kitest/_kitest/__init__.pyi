@@ -99,6 +99,13 @@ class Capture:
         
         Raises `ValueError` for a trace the capture does not have.
         """
+    def add_between(self, name: builtins.str, positive: builtins.str, negative: builtins.str) -> None:
+        r"""
+        Add a trace named `name`: the voltage of `positive` above `negative`.
+        
+        Raises `ValueError` if the capture lacks either trace or already has
+        `name`.
+        """
     def save(self, path: builtins.str) -> None:
         r"""
         Save the capture as versioned JSON.
@@ -285,6 +292,10 @@ class Ngspice:
 @typing.final
 class OperatingPoint:
     def node(self, node: builtins.str) -> Voltage: ...
+    def between(self, positive: builtins.str, negative: builtins.str) -> Voltage:
+        r"""
+        The voltage of `positive` above `negative`.
+        """
     def nodes(self) -> builtins.list[builtins.str]: ...
     def supply(self, node: builtins.str) -> Current:
         r"""
@@ -540,6 +551,10 @@ class Sin:
 @typing.final
 class Spectra:
     def node(self, node: builtins.str) -> Response: ...
+    def between(self, positive: builtins.str, negative: builtins.str) -> Response:
+        r"""
+        The response of `positive` above `negative`.
+        """
     def nodes(self) -> builtins.list[builtins.str]: ...
     def capture(self, name: builtins.str) -> Capture:
         r"""
@@ -615,6 +630,10 @@ class TranSource:
 @typing.final
 class Transient:
     def node(self, node: builtins.str) -> Signal: ...
+    def between(self, positive: builtins.str, negative: builtins.str) -> Signal:
+        r"""
+        The voltage of `positive` above `negative`.
+        """
     def nodes(self) -> builtins.list[builtins.str]: ...
     def capture(self, name: builtins.str) -> Capture:
         r"""
