@@ -97,6 +97,7 @@ pub struct Transient {
     time: Vec<f64>,
     signals: BTreeMap<String, Vec<f64>>,
     inputs: Vec<String>,
+    relaxed_tolerance: Option<f64>,
 }
 
 impl Transient {
@@ -108,7 +109,25 @@ impl Transient {
             time,
             signals,
             inputs: Vec::new(),
+            relaxed_tolerance: None,
         }
+    }
+
+    pub(crate) fn with_relaxed_tolerance(mut self, amps: Option<f64>) -> Self {
+        self.relaxed_tolerance = amps;
+        self
+    }
+
+    /// What to know before trusting this run, or `None` if it converged at
+    /// kitest's own tolerances.
+    pub fn caution(&self) -> Option<String> {
+        self.relaxed_tolerance.map(|amps| {
+            format!(
+                "the transient converged only with a current tolerance of {}; \
+                 do not trust a smaller current, or a voltage that one sets",
+                si(amps, "A")
+            )
+        })
     }
 
     pub(crate) fn with_inputs(mut self, inputs: Vec<String>) -> Self {

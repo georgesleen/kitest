@@ -107,6 +107,13 @@ result is always a DC solution, never the start-up's own end state. In a
 circuit with more than one stable state, it is the state that power-up
 reaches.
 
+A transient starts from the same operating point. If it stops partway,
+kitest runs it again with a higher current tolerance, up to 1 µA. This helps
+a power stage, where rounding in a large MOSFET is more current than the
+default tolerance of 100 pA. The run then gives a caution with the tolerance
+that it needed: a line under the result in the report, and a `UserWarning`
+from `run_tran` in Python.
+
 If that fails too, kitest names the parts to look at first:
 
 ```text

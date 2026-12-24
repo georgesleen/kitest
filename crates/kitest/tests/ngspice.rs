@@ -1,10 +1,12 @@
 use kitest::{
     Ac, AcSupply, Backend, DcSupply, LOOP_GAIN, LoopCut, Ngspice, NgspiceError,
-    Pulse, Sweep, Tolerance, Tran, TranSource,
+    Pulse, Sweep, Tolerance, Tran, TranSource, Transient,
 };
 
 const DIVIDER: &str = include_str!("../../../examples/spice/divider.cir");
 const RC: &str = include_str!("../../../examples/spice/rc.cir");
+const HALF_BRIDGE: &str =
+    include_str!("../../../examples/spice/half_bridge.cir");
 
 #[test]
 fn op_solves_voltage_divider() {
@@ -191,6 +193,50 @@ fn a_power_chain_solves_from_its_start_up() {
         .unwrap();
     let out = op.node("out").unwrap();
     assert!(out.near(3.3, Tolerance::abs(0.01)), "{}", out.volts());
+}
+
+#[test]
+fn a_transient_starts_from_a_start_up_too() {
+    let transient = Ngspice::default()
+        .run_tran(
+            REGULATOR_CHAIN,
+            &[TranSource::dc("in", 12.0)],
+            Tran::new(1e-6, 1e-4),
+        )
+        .unwrap();
+    let out = transient.node("out").unwrap();
+    assert!((out.values()[0] - 3.3).abs() < 0.01, "{}", out.values()[0]);
+    assert_eq!(transient.caution(), None);
+}
+
+/// The half-bridge on a `volts` bus at `reltol`, and its peak voltage.
+fn switched(volts: f64, reltol: f64) -> (Transient, f64) {
+    let netlist =
+        format!("{HALF_BRIDGE}\n.options method=gear reltol={reltol}");
+    let transient = Ngspice::default()
+        .run_tran(
+            &netlist,
+            &[TranSource::dc("vin", volts)],
+            Tran::new(0.5e-9, 300e-9),
+        )
+        .unwrap_or_else(|error| panic!("{volts} V at {reltol}: {error}"));
+    let peak = transient.node("sw").unwrap().extrema(None, None).unwrap().1;
+    (transient, peak)
+}
+
+#[test]
+fn a_transient_that_rounding_stops_is_finished_and_cautions() {
+    for volts in [12.0, 16.0, 20.0] {
+        let (coarse, expected) = switched(volts, 1e-4);
+        assert_eq!(coarse.caution(), None, "{volts} V");
+        let (fine, peak) = switched(volts, 1e-6);
+        assert!(
+            (peak / expected - 1.0).abs() < 0.01,
+            "{peak} V, {expected} V"
+        );
+        let caution = fine.caution().expect("rounding stops the first run");
+        assert!(caution.contains("a current tolerance of"), "{caution}");
+    }
 }
 
 #[test]

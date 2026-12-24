@@ -18,6 +18,10 @@ const NO_TRANSIENT_FALLBACK: &str = "optran 1 1 1 0 0 0";
 /// Settles currents to 100 pA, not ngspice's 1 pA. Rounding alone leaves more
 /// than 1 pA in the milliohm resistances of a power MOSFET at 20 V.
 const CURRENT_TOLERANCE: &str = ".option abstol=1e-10";
+/// The current tolerances, in amps, that a transient which stops partway is
+/// tried again with. At a very short step, rounding in a power MOSFET's
+/// capacitance is more current than [`CURRENT_TOLERANCE`].
+const RELAXED_CURRENT_TOLERANCES: [f64; 3] = [1e-8, 1e-7, 1e-6];
 
 /// How long a start-up runs before its end state is tried as an operating
 /// point, in seconds, shortest first.
@@ -65,8 +69,11 @@ impl Backend for Ngspice {
             .filter(|source| source.is_time_varying())
             .map(|source| crate::node_key(source.node()))
             .collect();
-        Ok(transient(self.run_raw(&deck, &tran_command(&params))?)?
-            .with_inputs(inputs))
+        let (table, tolerance) =
+            self.run_relaxing(&deck, &tran_command(&params))?;
+        Ok(transient(table)?
+            .with_inputs(inputs)
+            .with_relaxed_tolerance(tolerance))
     }
 
     fn run_ac(
@@ -86,6 +93,29 @@ impl Ngspice {
         &self.binary
     }
 
+    /// Run a transient `directive`, with a higher current tolerance if it
+    /// stops partway. Returns that tolerance in amps if the run needed it.
+    fn run_relaxing(
+        &self,
+        netlist: &str,
+        directive: &str,
+    ) -> Result<(RawTable, Option<f64>), NgspiceError> {
+        let failure = match self.run_from_dc(netlist, directive) {
+            Err(
+                failure @ NgspiceError::NoConvergence { time: Some(_), .. },
+            ) => failure,
+            other => return other.map(|table| (table, None)),
+        };
+        RELAXED_CURRENT_TOLERANCES
+            .into_iter()
+            .find_map(|amps| {
+                let relaxed = format!("{netlist}\n.option abstol={amps:e}");
+                let table = self.run_from_dc(&relaxed, directive).ok()?;
+                Some((table, Some(amps)))
+            })
+            .ok_or(failure)
+    }
+
     /// Run a directive that needs the DC operating point of `netlist`,
     /// finding that point from a simulated start-up if it has to.
     fn run_from_dc(
@@ -94,7 +124,9 @@ impl Ngspice {
         directive: &str,
     ) -> Result<RawTable, NgspiceError> {
         let failure = match self.run_raw(netlist, directive) {
-            Err(failure @ NgspiceError::NoConvergence { .. }) => failure,
+            Err(failure @ NgspiceError::NoConvergence { time: None, .. }) => {
+                failure
+            }
             other => return other,
         };
         START_UP_SECONDS

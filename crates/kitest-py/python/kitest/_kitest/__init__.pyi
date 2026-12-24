@@ -306,7 +306,12 @@ class Ngspice:
         The netlist must leave the loop open between `output`, where its
         signal arrives, and `input`, where the signal goes on.
         """
-    def run_tran(self, netlist: builtins.str, sources: typing.Sequence[TranSource], params: Tran) -> Transient: ...
+    def run_tran(self, netlist: builtins.str, sources: typing.Sequence[TranSource], params: Tran) -> Transient:
+        r"""
+        Transient analysis, from the operating point at time zero.
+        
+        Warns if the run converged only with a higher current tolerance.
+        """
 
 @typing.final
 class OperatingPoint:
@@ -352,6 +357,7 @@ class Outcome:
         r"""
         For a failed check, what the corner's operating point says about it:
         the probe net's bias, each transistor's bias, and undriven supplies.
+        For any check, the caution of the transient it ran on.
         """
     def __bool__(self) -> builtins.bool:
         r"""

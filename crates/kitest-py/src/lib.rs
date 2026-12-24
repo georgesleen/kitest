@@ -729,6 +729,7 @@ impl PyOutcome {
 
     /// For a failed check, what the corner's operating point says about it:
     /// the probe net's bias, each transistor's bias, and undriven supplies.
+    /// For any check, the caution of the transient it ran on.
     fn diagnosis(&self) -> Vec<String> {
         self.inner.diagnosis.clone()
     }
@@ -974,8 +975,12 @@ impl PyNgspice {
         )
     }
 
+    /// Transient analysis, from the operating point at time zero.
+    ///
+    /// Warns if the run converged only with a higher current tolerance.
     fn run_tran(
         &self,
+        py: Python<'_>,
         netlist: &str,
         sources: Vec<PyTranSource>,
         params: PyTran,
@@ -986,6 +991,9 @@ impl PyNgspice {
             .inner
             .run_tran(netlist, &sources, params.inner)
             .map_err(raise::<SimulationError>)?;
+        if let Some(caution) = transient.caution() {
+            warn(py, &caution)?;
+        }
         Ok(PyTransient { inner: transient })
     }
 }
@@ -1075,6 +1083,13 @@ impl PyLtspice {
             .map_err(raise::<SimulationError>)?;
         Ok(PyTransient { inner: transient })
     }
+}
+
+/// Give `message` as a Python `UserWarning` at the caller's line.
+fn warn(py: Python<'_>, message: &str) -> PyResult<()> {
+    let category = py.get_type::<pyo3::exceptions::PyUserWarning>();
+    let message = std::ffi::CString::new(message)?;
+    PyErr::warn(py, &category, &message, 1)
 }
 
 fn run_loop_gain<B: Backend>(
