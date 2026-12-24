@@ -29,6 +29,9 @@ cargo run -p kitest -- examples/kicad/colpitts
   test.
 - [Part tolerances](docs/guide/tolerances.md): move passives to their
   limits from a test.
+- [Moving a pin](docs/guide/connections.md): put a parasitic in series, or cut
+  a loop, from a test.
+- [Loop gain](docs/guide/loop-gain.md): measure a feedback loop's phase margin.
 - How a ticket goes from claim to merge: [docs/workflow.md](docs/workflow.md)
 - [Probe Expect fields](docs/expect.md): DC and oscillation checks, tolerances,
   swing and harmonic-distortion limits, and simulation limits.

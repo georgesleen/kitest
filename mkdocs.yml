@@ -52,6 +52,8 @@ nav:
       - Thermistors: guide/thermistors.md
       - Faults: guide/faults.md
       - Part tolerances: guide/tolerances.md
+      - Moving a pin: guide/connections.md
+      - Loop gain: guide/loop-gain.md
       - The kitest command: guide/cli.md
   - Reference:
       - Python API: reference/python.md

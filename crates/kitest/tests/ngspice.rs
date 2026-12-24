@@ -1,6 +1,6 @@
 use kitest::{
-    Ac, AcSupply, Backend, DcSupply, Ngspice, NgspiceError, Pulse, Sweep,
-    Tolerance, Tran, TranSource,
+    Ac, AcSupply, Backend, DcSupply, LOOP_GAIN, LoopCut, Ngspice, NgspiceError,
+    Pulse, Sweep, Tolerance, Tran, TranSource,
 };
 
 const DIVIDER: &str = include_str!("../../../examples/spice/divider.cir");
@@ -206,4 +206,65 @@ fn picoamp_circuits_keep_their_accuracy() {
     let near = Tolerance::Percent(0.1);
     assert!(op.node("divided").unwrap().near(2.5, near));
     assert!(op.node("sensed").unwrap().near(0.2, near));
+}
+
+/// An amplifier of gain -50 with a pole at 1 kHz. Its 10k output resistance
+/// drives a divider of 30k and 10k, whose middle is the amplifier's input.
+fn loop_cut_at(cut: &str) -> (String, LoopCut) {
+    let node = |name: &str, side: &str| {
+        if name == cut {
+            format!("{name}_{side}")
+        } else {
+            name.to_owned()
+        }
+    };
+    let netlist = format!(
+        "loop\n\
+         E1 stage 0 0 {sense} 50\n\
+         R1 stage pole 1k\n\
+         C1 pole 0 159.155n\n\
+         E2 drive 0 pole 0 1\n\
+         R2 drive {out_up} 10k\n\
+         R3 {out_down} {mid} 30k\n\
+         R4 {mid} 0 10k",
+        sense = node("sense", "in"),
+        out_up = node("out", "out"),
+        out_down = node("out", "in"),
+        mid = node("sense", "out"),
+    );
+    let cut = LoopCut {
+        output: node(cut, "out"),
+        input: node(cut, "in"),
+    };
+    (netlist, cut)
+}
+
+#[test]
+fn loop_gain_does_not_depend_on_where_the_loop_is_cut() {
+    for name in ["sense", "out"] {
+        let (netlist, cut) = loop_cut_at(name);
+        let spectra = Ngspice::default()
+            .run_loop_gain(
+                &netlist,
+                &[],
+                Ac {
+                    sweep: Sweep::Dec,
+                    points: 20,
+                    fstart: 1.0,
+                    fstop: 1e6,
+                },
+                &cut,
+            )
+            .unwrap();
+        let gain = spectra.node(LOOP_GAIN).expect("loop gain");
+        // 50 through 10k in 50k is 10, with the pole at 1 kHz.
+        assert!(
+            (gain.gain_db_at(1.0).unwrap() - 20.0).abs() < 1e-3,
+            "{name}"
+        );
+        assert!(gain.phase_deg_at(1.0).unwrap().abs() < 0.1, "{name}");
+        let (crossover, margin) = gain.phase_margin().expect("crosses 0 dB");
+        assert!((crossover - 9950.0).abs() < 50.0, "{name}: {crossover} Hz");
+        assert!((margin - 95.7).abs() < 0.2, "{name}: {margin} degrees");
+    }
 }

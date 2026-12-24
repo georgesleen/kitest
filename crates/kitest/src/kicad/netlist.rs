@@ -1,12 +1,13 @@
 //! Writing a design out as a SPICE netlist body with models bound.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::actuator::Positions;
-use super::element::element;
+use super::connection::{self, Connections, Pin};
+use super::element::{Element, element};
 use super::fault::Faults;
-use super::node::node_names;
+use super::node::{node_name, node_names};
 use super::thermistor::Temperatures;
 use super::{Component, Design};
 use crate::ModelLibrary;
@@ -48,6 +49,8 @@ pub struct PartSettings {
     pub faults: Faults,
     /// Deviations of passive values; a part left out is at its Value.
     pub deviations: Deviations,
+    /// Pins moved to another node; a pin left out is on its net.
+    pub connections: Connections,
 }
 
 /// How far each resistor, capacitor or inductor is from its Value, by
@@ -74,7 +77,10 @@ impl Design {
         libraries: &[ModelLibrary],
         settings: &PartSettings,
     ) -> Result<Netlist, NetlistError> {
-        let nodes = node_names(&self.nets)?;
+        let mut nodes = node_names(&self.nets)?;
+        for node in settings.connections.values() {
+            nodes.entry(node).or_insert_with(|| node_name(node));
+        }
         let mut lines = vec![TITLE.to_owned()];
         let mut cards: Vec<Cow<'_, str>> = Vec::new();
         let mut defaulted = Vec::new();
@@ -97,7 +103,9 @@ impl Design {
                     reference: component.reference.clone(),
                 })
                 .and_then(|part| {
-                    element(component, part, libraries, &nodes, settings)
+                    connected(component, settings, |placed| {
+                        element(placed, part, libraries, &nodes, settings)
+                    })
                 });
             let Some(element) = (match resolved {
                 Ok(element) => element,
@@ -140,6 +148,17 @@ impl Design {
                 reference: reference.clone(),
             }
         }));
+        let unsimulated: BTreeSet<&String> = settings
+            .connections
+            .keys()
+            .map(|pin| &pin.reference)
+            .filter(absent)
+            .collect();
+        errors.extend(unsimulated.into_iter().map(|reference| {
+            NetlistError::NotSimulated {
+                reference: reference.clone(),
+            }
+        }));
         errors.extend(settings.deviations.keys().filter(absent).map(
             |reference| NetlistError::NotAPassive {
                 reference: reference.clone(),
@@ -157,6 +176,28 @@ impl Design {
             transistors,
         })
     }
+}
+
+/// The element that `element` gives for `component` with its pins moved as
+/// `settings` says, where every move changes that element.
+fn connected<'a>(
+    component: &Component,
+    settings: &PartSettings,
+    element: impl Fn(&Component) -> Result<Option<Element<'a>>, NetlistError>,
+) -> Result<Option<Element<'a>>, NetlistError> {
+    let moves = connection::moves(component, &settings.connections);
+    let result = element(&*connection::moved(component, &moves)?)?;
+    for (index, (pin, node)) in moves.iter().enumerate() {
+        let mut others = moves.clone();
+        others.remove(index);
+        if element(&*connection::moved(component, &others)?)? == result {
+            return Err(NetlistError::IdleMove {
+                pin: (*pin).clone(),
+                node: (*node).clone(),
+            });
+        }
+    }
+    Ok(result)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -329,10 +370,19 @@ pub enum NetlistError {
     BadDeviation { reference: String, deviation: f64 },
 
     #[error(
-        "{reference} has no simulated part to fault: it is not in the \
-         schematic, or it is excluded from simulation or not placed"
+        "{reference} is not a simulated part: it is not in the schematic, or \
+         it is excluded from simulation or not placed"
     )]
     NotSimulated { reference: String },
+
+    #[error("{pin} is moved to a node with no name")]
+    UnnamedNode { pin: Pin },
+
+    #[error(
+        "moving {pin} to {node} changes nothing: the pin is already there, or \
+         the simulated part does not use it"
+    )]
+    IdleMove { pin: Pin, node: String },
 
     #[error(
         "{reference} is open or shorted, so it has no position, \
@@ -776,5 +826,72 @@ mod tests {
         };
         let error = design.netlist_with(&[], &settings).unwrap_err();
         assert!(error.to_string().contains("open or shorted"), "{error}");
+    }
+
+    fn connecting(moves: &[(&str, &str)]) -> PartSettings {
+        PartSettings {
+            connections: moves
+                .iter()
+                .map(|(pin, node)| (pin.parse().unwrap(), (*node).to_owned()))
+                .collect(),
+            ..PartSettings::default()
+        }
+    }
+
+    #[test]
+    fn a_connection_moves_only_the_pin_it_names() {
+        let design = design(vec![
+            component("R1", "1k", "R", &["Net-(A)", "out"]),
+            component("R2", "2k", "R", &["Net-(A)", "0"]),
+        ]);
+        let settings = connecting(&[("R1.1", "cut (new)"), ("R2.2", "out")]);
+        let netlist = design.netlist_with(&[], &settings).expect("builds");
+        assert_eq!(
+            element_lines(&netlist),
+            ["R1 cut__new_ out 1e3", "R2 Net-_A_ out 2e3"]
+        );
+    }
+
+    #[test]
+    fn a_connection_moves_a_transistors_reported_terminal() {
+        let design =
+            design(vec![component("Q1", "2N3904", "Q", &["e", "b", "c"])]);
+        let netlist = design
+            .netlist_with(
+                &[ModelLibrary::bundled()],
+                &connecting(&[("Q1.3", "supply")]),
+            )
+            .expect("builds");
+        assert_eq!(netlist.transistors[0].nodes, ["supply", "b", "e"]);
+    }
+
+    #[test]
+    fn a_connection_that_cannot_change_the_circuit_is_rejected() {
+        let mut stacked = component("Q1", "2N3904", "Q", &["e", "b", "c"]);
+        stacked.pins.insert("4".into(), "c".into());
+        let mut unplaced = component("R3", "3k", "R", &["a", "0"]);
+        unplaced.dnp = true;
+        let design = design(vec![
+            component("R1", "1k", "R", &["a", "0"]),
+            stacked,
+            unplaced,
+        ]);
+        for (pin, node, reason) in [
+            ("R1.1", "a", "changes nothing"),
+            ("Q1.4", "b", "changes nothing"),
+            ("R1.1", " ", "no name"),
+            ("R1.3", "b", "R1 has no pin 3; its pins are 1, 2"),
+            ("R3.1", "b", "R3 is not a simulated part"),
+            ("R9.1", "b", "R9 is not a simulated part"),
+        ] {
+            let error = design
+                .netlist_with(
+                    &[ModelLibrary::bundled()],
+                    &connecting(&[(pin, node)]),
+                )
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(reason), "{pin} to {node:?}: {error}");
+        }
     }
 }

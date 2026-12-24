@@ -2,12 +2,14 @@
 
 mod deck;
 mod diagnosis;
+mod loop_gain;
 mod ltspice;
 mod ngspice;
 mod raw;
 mod session;
 
 pub use deck::Location;
+pub use loop_gain::{LOOP_GAIN, LoopCut};
 pub use ltspice::{Ltspice, LtspiceError};
 pub use ngspice::{Ngspice, NgspiceError};
 pub use session::{Drive, Session, SessionError};
@@ -44,6 +46,21 @@ pub trait Backend {
         supplies: &[AcSupply],
         params: Ac,
     ) -> Result<Spectra, Self::Error>;
+
+    /// The gain around a negative feedback loop as [`LOOP_GAIN`], at the
+    /// closed loop's operating point. The loop is unstable at -1.
+    ///
+    /// The netlist must leave `cut` open. The impedances on its two sides do
+    /// not change the result, but the loop's signal must go one way only.
+    fn run_loop_gain(
+        &self,
+        netlist: &str,
+        supplies: &[DcSupply],
+        params: Ac,
+        cut: &LoopCut,
+    ) -> Result<Spectra, Self::Error> {
+        loop_gain::run(self, netlist, supplies, params, cut)
+    }
 }
 
 /// Describe a failed child process's exit for an error message.
