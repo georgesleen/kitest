@@ -429,6 +429,19 @@ the part rather than the connector. Ordered easiest first.
 
 - A second backend behind the `Backend` trait, Xyce or a PSS-capable
   engine, for high-Q oscillators that a transient cannot reach.
+- Symbolic small-signal analysis: a transfer function, or a pole, as a
+  formula in part references, such as `1 / (2 pi R36 C84)`. It answers which
+  part sets a pole, which one numeric sweep cannot. It is an analysis beside
+  the backends and not a `Backend`, because it covers only the circuit
+  linearized at an operating point.
+  - First, the same question by numbers: move each passive by a small
+    deviation, and report which poles and zeros move with it.
+  - Then the formula. The exact one has too many terms to read, so drop the
+    terms that are small at the design's values, and check the result
+    against the ngspice sweep. Poles above fourth order have no general
+    formula, so separate them by frequency first.
+  - The hard part is the linear circuit of each chip model, whose
+    behavioural sources need a derivative at the operating point.
 - Parasitic extraction from layout, which is where a schematic-level
   load capacitance check stops being an estimate.
 - A closed loop for automated iteration: propose a value, run, read,
