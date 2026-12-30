@@ -21,10 +21,12 @@ test:
 # Python finds kitest._kitest beside kitest/__init__.py. No venv: pytest and
 # every other Python dependency come from the nix dev shell.
 TARGET_DIR := $(abspath $(or $(CARGO_TARGET_DIR),target))
+# Tests run on every physical core, up to this many. PYTEST_WORKERS=1 runs one at a time.
+PYTEST_WORKERS ?= 6
 pytest:
 	cargo build -p kitest-py --lib --features pyo3/extension-module
 	ln -sf $(TARGET_DIR)/debug/libkitest_py.so crates/kitest-py/python/kitest/_kitest.so
-	cd crates/kitest-py && PYTHONPATH=python pytest
+	cd crates/kitest-py && PYTHONPATH=python pytest -n auto --maxprocesses $(PYTEST_WORKERS)
 
 build:
 	cargo build

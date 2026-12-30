@@ -190,9 +190,8 @@ impl Ngspice {
             });
         }
 
-        let raw =
-            std::fs::read_to_string(&raw_path).map_err(NgspiceError::Io)?;
-        parse_table(&raw)
+        let raw = std::fs::read(&raw_path).map_err(NgspiceError::Io)?;
+        raw::parse_binary_table(&raw).map_err(NgspiceError::Parse)
     }
 }
 
@@ -350,7 +349,7 @@ fn build_deck(netlist: &str, directive: &str, raw_path: &Path) -> String {
     let (title, body) = netlist.split_once('\n').unwrap_or((netlist, ""));
     format!(
         "{title}\n{CURRENT_TOLERANCE}\n{body}\n.control\n\
-         {NO_TRANSIENT_FALLBACK}\n{directive}\nset filetype=ascii\n\
+         {NO_TRANSIENT_FALLBACK}\n{directive}\nset filetype=binary\n\
          write {raw}\n.endc\n.end\n",
         raw = raw_path.display(),
     )
@@ -373,10 +372,6 @@ fn ac_command(params: &Ac) -> String {
         params.fstart,
         params.fstop,
     )
-}
-
-fn parse_table(raw: &str) -> Result<RawTable, NgspiceError> {
-    raw::parse_table(raw).map_err(NgspiceError::Parse)
 }
 
 fn operating_point(table: RawTable) -> Result<OperatingPoint, NgspiceError> {
@@ -445,6 +440,10 @@ Values:
             msg.contains(needle),
             "error {msg:?} did not mention {needle:?}"
         );
+    }
+
+    fn parse_table(raw: &str) -> Result<RawTable, NgspiceError> {
+        raw::parse_table(raw).map_err(NgspiceError::Parse)
     }
 
     #[test]
@@ -557,7 +556,7 @@ Values:
         assert!(deck.starts_with("* t\n"));
         assert!(deck.contains("\nv1 a 0 dc 1\n"));
         assert!(deck.contains("\nop\n"));
-        assert!(deck.contains("\nset filetype=ascii\n"));
+        assert!(deck.contains("\nset filetype=binary\n"));
         assert!(deck.contains("\nwrite /tmp/out.raw\n"));
         assert!(deck.contains("\n.endc\n"));
         assert!(deck.ends_with(".end\n"));

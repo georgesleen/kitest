@@ -1,4 +1,4 @@
-//! Shared SPICE3 ASCII rawfile parser used by ngspice and LTspice backends.
+//! Shared SPICE3 rawfile parser used by ngspice and LTspice backends.
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
@@ -11,10 +11,13 @@ const PLOTNAME_OP: &str = "Operating Point";
 const PLOTNAME_TRAN: &str = "Transient Analysis";
 const PLOTNAME_AC: &str = "AC Analysis";
 
+/// The line before the values of a binary raw file.
+const BINARY_MARKER: &[u8] = b"\nBinary:\n";
+
 const AXIS_TIME: &str = "time";
 const AXIS_FREQUENCY: &str = "frequency";
 
-/// A parsed ASCII raw file, before it is interpreted as a particular analysis domain.
+/// A parsed raw file, before it is interpreted as a particular analysis domain.
 #[derive(Debug)]
 pub(super) struct RawTable {
     pub(super) plotname: String,
@@ -49,9 +52,16 @@ fn decode_utf16_le(bytes: &[u8]) -> String {
     String::from_utf16_lossy(&units)
 }
 
-/// Parse an ASCII SPICE3 raw file into a neutral [`RawTable`].
-pub(super) fn parse_table(raw: &str) -> Result<RawTable, String> {
-    let mut lines = raw.lines();
+/// What a raw file says about its values before it lists them.
+struct Header {
+    plotname: String,
+    n_points: usize,
+    complex: bool,
+    names: Vec<String>,
+}
+
+/// Parse the header of a raw file, and leave `lines` after its last variable.
+fn parse_header(lines: &mut std::str::Lines) -> Result<Header, String> {
     let mut plotname = None;
     let mut n_vars: Option<usize> = None;
     let mut n_points: Option<usize> = None;
@@ -77,31 +87,93 @@ pub(super) fn parse_table(raw: &str) -> Result<RawTable, String> {
     let n_vars = n_vars.ok_or_else(|| "missing No. Variables".to_owned())?;
     let n_points = n_points.ok_or_else(|| "missing No. Points".to_owned())?;
 
-    let mut names = Vec::with_capacity(n_vars);
-    for line in lines.by_ref().take(n_vars) {
-        let name = line
-            .split_whitespace()
-            .nth(1)
-            .ok_or_else(|| format!("malformed variable line: {line:?}"))?;
-        names.push(name.to_owned());
+    let names = lines
+        .by_ref()
+        .take(n_vars)
+        .map(|line| {
+            line.split_whitespace()
+                .nth(1)
+                .map(str::to_owned)
+                .ok_or_else(|| format!("malformed variable line: {line:?}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if names.len() != n_vars {
+        return Err(format!(
+            "expected {n_vars} variables, found {}",
+            names.len()
+        ));
     }
 
+    Ok(Header {
+        plotname,
+        n_points,
+        complex,
+        names,
+    })
+}
+
+/// Parse an ASCII SPICE3 raw file into a neutral [`RawTable`].
+pub(super) fn parse_table(raw: &str) -> Result<RawTable, String> {
+    let mut lines = raw.lines();
+    let header = parse_header(&mut lines)?;
     lines
         .find(|line| line.starts_with("Values:"))
         .ok_or_else(|| "missing Values section".to_owned())?;
 
-    let count = n_vars * n_points;
-    let columns = if complex {
+    let count = header.names.len() * header.n_points;
+    let columns = if header.complex {
         let values = collect_values(lines, count, parse_complex)?;
-        Columns::Complex(reshape(names, &values, n_vars, n_points))
+        Columns::Complex(reshape(header.names, &values, header.n_points))
     } else {
         let values = collect_values(lines, count, |s| parse_num(s, "value"))?;
-        Columns::Real(reshape(names, &values, n_vars, n_points))
+        Columns::Real(reshape(header.names, &values, header.n_points))
     };
 
     Ok(RawTable {
-        plotname,
-        n_points,
+        plotname: header.plotname,
+        n_points: header.n_points,
+        columns,
+    })
+}
+
+/// Parse a binary raw file from ngspice into a neutral [`RawTable`].
+///
+/// Each value is a native-endian `f64`, or two of them in a complex file.
+pub(super) fn parse_binary_table(raw: &[u8]) -> Result<RawTable, String> {
+    let marker = raw
+        .windows(BINARY_MARKER.len())
+        .position(|window| window == BINARY_MARKER)
+        .ok_or_else(|| "missing Binary section".to_owned())?;
+    let text = String::from_utf8_lossy(&raw[..marker]);
+    let header = parse_header(&mut text.lines())?;
+    let (numbers, rest) =
+        raw[marker + BINARY_MARKER.len()..].as_chunks::<{ size_of::<f64>() }>();
+
+    let per_value = if header.complex { 2 } else { 1 };
+    let expected = header.names.len() * header.n_points * per_value;
+    if numbers.len() != expected || !rest.is_empty() {
+        return Err(format!(
+            "expected {expected} binary numbers, found {} and {} more bytes",
+            numbers.len(),
+            rest.len()
+        ));
+    }
+
+    let numbers: Vec<f64> =
+        numbers.iter().copied().map(f64::from_ne_bytes).collect();
+    let columns = if header.complex {
+        let values: Vec<Complex64> = numbers
+            .chunks_exact(per_value)
+            .map(|pair| Complex64::new(pair[0], pair[1]))
+            .collect();
+        Columns::Complex(reshape(header.names, &values, header.n_points))
+    } else {
+        Columns::Real(reshape(header.names, &numbers, header.n_points))
+    };
+
+    Ok(RawTable {
+        plotname: header.plotname,
+        n_points: header.n_points,
         columns,
     })
 }
@@ -248,13 +320,59 @@ fn collect_values<T>(
 fn reshape<T: Copy>(
     names: Vec<String>,
     values: &[T],
-    n_vars: usize,
     n_points: usize,
 ) -> BTreeMap<String, Vec<T>> {
+    let n_vars = names.len();
     let mut signals = BTreeMap::new();
     for (v, name) in names.into_iter().enumerate() {
         let signal = (0..n_points).map(|p| values[p * n_vars + v]).collect();
         signals.insert(name, signal);
     }
     signals
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binary(flags: &str, points: usize, numbers: &[f64]) -> Vec<u8> {
+        let header = format!(
+            "Title: * t\nPlotname: Transient Analysis\nFlags: {flags}\n\
+             No. Variables: 2\nNo. Points: {points}\nVariables:\n\
+             \t0\ttime\ttime\n\t1\tv(out)\tvoltage\nBinary:\n"
+        );
+        let mut raw = header.into_bytes();
+        raw.extend(numbers.iter().flat_map(|number| number.to_ne_bytes()));
+        raw
+    }
+
+    #[test]
+    fn a_binary_file_gives_each_variable_its_own_column() {
+        let raw = binary("real", 2, &[0.0, 1.5, 1e-9, -2.5]);
+        let Columns::Real(columns) = parse_binary_table(&raw).unwrap().columns
+        else {
+            panic!("expected real columns");
+        };
+        assert_eq!(columns["time"], [0.0, 1e-9]);
+        assert_eq!(columns["v(out)"], [1.5, -2.5]);
+    }
+
+    #[test]
+    fn a_complex_binary_file_has_two_numbers_for_each_value() {
+        let raw = binary("complex", 1, &[10.0, 0.0, 0.5, -0.25]);
+        let Columns::Complex(columns) =
+            parse_binary_table(&raw).unwrap().columns
+        else {
+            panic!("expected complex columns");
+        };
+        assert_eq!(columns["v(out)"], [Complex64::new(0.5, -0.25)]);
+    }
+
+    #[test]
+    fn a_cut_binary_file_is_an_error() {
+        let mut raw = binary("real", 2, &[0.0, 1.5, 1e-9, -2.5]);
+        raw.truncate(raw.len() - 3);
+        let err = parse_binary_table(&raw).unwrap_err();
+        assert!(err.contains("expected 4 binary numbers, found 3"), "{err}");
+    }
 }

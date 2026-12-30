@@ -24,6 +24,7 @@
           pythonEnv = pkgs.python3.withPackages (ps: [
             ps.matplotlib
             ps.pytest
+            ps.pytest-xdist
             ps.mkdocs
             ps.mkdocs-material
             ps.mkdocstrings
