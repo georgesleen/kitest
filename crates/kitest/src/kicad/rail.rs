@@ -1,5 +1,7 @@
 //! What a power rail's name says about it: a voltage, or ground.
 
+use super::bench::BOARD_SEPARATOR;
+
 /// Names that mean ground, compared ignoring ASCII case.
 const GROUND_NAMES: &[&str] = &[
     "GND", "GNDA", "GNDD", "GNDREF", "GNDPWR", "GNDS", "AGND", "DGND", "PGND",
@@ -35,7 +37,7 @@ pub(crate) fn is_spice_ground(node: &str) -> bool {
 }
 
 fn last_segment(net: &str) -> &str {
-    net.rsplit('/').next().unwrap_or(net)
+    net.rsplit(['/', BOARD_SEPARATOR]).next().unwrap_or(net)
 }
 
 /// The voltage one `_`-separated segment spells, as in `+5V`, `3V3`, or `1.8V`.
@@ -101,6 +103,7 @@ mod tests {
     fn recognises_ground_names_ignoring_case() {
         for name in [
             "GND", "gnd", "GNDA", "AGND", "PGND", "0V", "Earth", "/A/GND",
+            "card:GND",
         ] {
             assert!(is_ground(name), "{name}");
         }

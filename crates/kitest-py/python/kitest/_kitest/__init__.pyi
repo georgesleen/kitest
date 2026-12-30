@@ -8,11 +8,15 @@ __all__ = [
     "Ac",
     "AcSupply",
     "Actuation",
+    "Bench",
+    "BenchError",
+    "Cable",
     "Capture",
     "Check",
     "CheckError",
     "Config",
     "ConfigError",
+    "Contacts",
     "Corner",
     "Current",
     "DcSupply",
@@ -39,6 +43,7 @@ __all__ = [
     "SimulationError",
     "Sin",
     "Spectra",
+    "Subcircuit",
     "SupplyError",
     "Sweep",
     "Tolerance",
@@ -81,6 +86,51 @@ class Actuation:
         This actuation, then a change to `position` at `at` seconds, after
         the change before it.
         """
+
+@typing.final
+class Bench:
+    r"""
+    Boards joined at their connectors and simulated as one design.
+    
+    `boards` gives each design a name. A part or a net is written with the
+    name of its board before it, such as `"card:R1"` or `"card:/OUT"`. No net
+    is SPICE ground: a test gives 0 V to the ground net of one board.
+    """
+    def __new__(cls, boards: typing.Mapping[builtins.str, Design]) -> Bench: ...
+    def mate(self, first: builtins.str, second: builtins.str, through: typing.Optional[Contacts  |  Cable  |  Subcircuit] = None, *, pins: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, allow_shorts: builtins.bool = False) -> None:
+        r"""
+        Plug connector `first` into connector `second`, each written as
+        `"card:J1"`.
+        
+        The mated pins are the same node unless `through` says what is between
+        them. Pins with the same number touch, and every numbered pin must be
+        on both connectors, unless `pins` gives the pin of `second` that each
+        pin of `first` touches. A mate that joins different nets of one board
+        raises `BenchError` unless `allow_shorts` is true.
+        """
+    def netlist(self, libraries: typing.Sequence[builtins.str] = [], positions: typing.Optional[typing.Mapping[builtins.str, builtins.str  |  Actuation]] = None, temperatures: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, faults: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None, deviations: typing.Optional[typing.Mapping[builtins.str, builtins.float]] = None, connections: typing.Optional[typing.Mapping[builtins.str, builtins.str]] = None) -> Netlist:
+        r"""
+        The SPICE netlist of every board and mate. The arguments are those of
+        `Design.netlist`, with the name of its board before each reference.
+        """
+
+class BenchError(KitestError):
+    r"""
+    Boards cannot be joined.
+    """
+    ...
+
+@typing.final
+class Cable:
+    r"""
+    A cable with a transmission line for each signal.
+    
+    `z0` is in ohms and `delay` in seconds. The return is the first contact
+    that is ground on both boards. `ohms` is the resistance of each conductor,
+    ground included. The lines do not couple to each other, and their loss does
+    not change with frequency.
+    """
+    def __new__(cls, *, z0: builtins.float, delay: builtins.float, ohms: builtins.float = 0.0) -> Cable: ...
 
 @typing.final
 class Capture:
@@ -153,6 +203,14 @@ class ConfigError(KitestError):
     kitest.toml is invalid.
     """
     ...
+
+@typing.final
+class Contacts:
+    r"""
+    Connector contacts, each with a resistance in ohms and an inductance in
+    henries. Ground contacts have them too.
+    """
+    def __new__(cls, *, ohms: builtins.float = 0.0, henries: builtins.float = 0.0) -> Contacts: ...
 
 @typing.final
 class Corner:
@@ -585,6 +643,16 @@ class Spectra:
         r"""
         Every node's response as a scope capture named `name`.
         """
+
+@typing.final
+class Subcircuit:
+    r"""
+    The subcircuit `name` in the SPICE file `library`, between two connectors.
+    
+    Its ports are every contact on the first connector in pin order, then every
+    contact on the second connector in the same order.
+    """
+    def __new__(cls, library: builtins.str, name: builtins.str) -> Subcircuit: ...
 
 class SupplyError(KitestError):
     r"""

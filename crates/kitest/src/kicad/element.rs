@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use super::actuator;
+use super::bench::BOARD_SEPARATOR;
 use super::fault::{self, Fault};
 use super::netlist::{NetlistError, PartSettings, Transistor};
 use super::pins::pin_roles;
@@ -200,10 +201,12 @@ fn sim_field<'c>(
 }
 
 /// Alphabetic prefix of `component`'s reference designator (e.g. `"NT"` for
-/// `"NT1"`).
+/// `"NT1"`), without the name of its board.
 pub(super) fn reference_prefix(component: &Component) -> &str {
-    component
-        .reference
+    let reference = &component.reference;
+    reference
+        .rsplit_once(BOARD_SEPARATOR)
+        .map_or(reference.as_str(), |(_, designator)| designator)
         .split(|character: char| !character.is_ascii_alphabetic())
         .next()
         .unwrap_or_default()
@@ -355,11 +358,7 @@ impl Passive {
     fn of(component: &Component, sim_device: Option<&str>) -> Option<Self> {
         let letter = match sim_device {
             Some(device) => device,
-            None => component
-                .reference
-                .split(|character: char| !character.is_ascii_alphabetic())
-                .next()
-                .unwrap_or_default(),
+            None => reference_prefix(component),
         };
         match letter.to_ascii_uppercase().as_str() {
             "R" => Some(Self::Resistor),
@@ -660,11 +659,13 @@ fn defaulted<'a>(
 }
 
 /// The element name for `reference`, prefixed with `letter` unless it starts so.
+/// A reference with the name of a board always gets the letter.
 pub(super) fn element_name(letter: char, reference: &str) -> String {
-    if reference
-        .chars()
-        .next()
-        .is_some_and(|first| first.eq_ignore_ascii_case(&letter))
+    if !reference.contains(BOARD_SEPARATOR)
+        && reference
+            .chars()
+            .next()
+            .is_some_and(|first| first.eq_ignore_ascii_case(&letter))
     {
         reference.to_owned()
     } else {

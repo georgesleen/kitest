@@ -47,6 +47,9 @@ particular circuit is supposed to do, which only the designer knows.
 - Fault injection: a test opens, shorts or bridges a part by reference.
 - A test moves a pin to another node, to put a parasitic in series with it
   or to cut a loop. A move that changes nothing is an error.
+- Boards joined at their connectors: directly, through contacts with R and
+  L, through a cable of transmission lines, or through a SPICE subcircuit. A
+  mate that shorts nets of one board is an error.
 - Loop gain from the two nodes of a cut, at the closed loop's operating
   point and with the correct loading.
 - An oscillation check on a design with a crystal says crystal
@@ -392,11 +395,11 @@ the part rather than the connector. Ordered easiest first.
   part dissipates, so a test can watch firmware derate a hot FET. A
   thermal time constant is seconds, so it runs in stepped simulation and
   not inside one transient.
-- Multi-board projects: a workspace file, like a Cargo workspace, naming
-  the boards and mapping connector pins between them, with the cable as
-  a model (straight or mirrored, R and L or a transmission line) and a
-  shared ground. Workspace conditions live there, never a second home
-  for a board's own.
+- A workspace file for several boards, like a Cargo workspace, naming the
+  boards and the mates of a bench, so the `kitest` command checks them
+  without Python. Workspace conditions live there, never a second home for
+  a board's own.
+- Coupled and lossy cables without a hand-written subcircuit.
 - Vendor silicon: never simulate the chip, verify the board's
   obligations to it. A contract file per part number, beside the model
   libraries, lists supply ranges and sequencing, strap pins and when

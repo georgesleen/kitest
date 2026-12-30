@@ -11,12 +11,13 @@ use pyo3_stub_gen::derive::{
 };
 
 use ::kitest::{
-    Ac, AcSupply, Actuation, Backend, Capture, Check, ComplexPoint, Config,
-    Connections, Corner, Current, Data, DcSupply, Design, Faults, Frequency,
-    LoopCut, Ltspice, ModelLibrary, Ngspice, OperatingPoint, Outcome,
-    PartSettings, PoleZero, PoleZeroTrace, Position, Positions, Power, Probe,
-    Pulse, Rail, RailKind, Response, Scope, Signal, Sin, Spectra, Sweep,
-    Tolerance, Tone, Tran, TranSource, Transient, Voltage, VoltageOrigin,
+    Ac, AcSupply, Actuation, Backend, Bench, Capture, Check, ComplexPoint,
+    Config, Connections, Corner, Current, Data, DcSupply, Design, Faults,
+    Frequency, LoopCut, Ltspice, Mating, ModelLibrary, Netlist, Ngspice,
+    OperatingPoint, Outcome, PartSettings, PoleZero, PoleZeroTrace, Position,
+    Positions, Power, Probe, Pulse, Rail, RailKind, Response, Scope, Signal,
+    Sin, Spectra, Sweep, Through, Tolerance, Tone, Tran, TranSource, Transient,
+    Voltage, VoltageOrigin,
 };
 
 /// Returns the kitest version string.
@@ -69,6 +70,47 @@ impl IncludeArg {
     }
 }
 
+/// The model libraries and part settings that the arguments of a `netlist`
+/// method give, with the bundled library last.
+fn netlist_inputs(
+    libraries: Vec<String>,
+    positions: Option<BTreeMap<String, ActuationArg>>,
+    temperatures: Option<BTreeMap<String, f64>>,
+    faults: Option<BTreeMap<String, String>>,
+    deviations: Option<BTreeMap<String, f64>>,
+    connections: Option<BTreeMap<String, String>>,
+) -> PyResult<(Vec<ModelLibrary>, PartSettings)> {
+    let mut loaded = libraries
+        .iter()
+        .map(|path| ModelLibrary::load(Path::new(path)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(raise::<ModelError>)?;
+    loaded.push(ModelLibrary::bundled());
+    let positions = positions
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(reference, actuation)| Ok((reference, actuation.into_inner()?)))
+        .collect::<PyResult<Positions>>()?;
+    let faults = faults
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(reference, fault)| Ok((reference, parse(&fault)?)))
+        .collect::<PyResult<Faults>>()?;
+    let connections = connections
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(pin, node)| Ok((parse(&pin)?, node)))
+        .collect::<PyResult<Connections>>()?;
+    let settings = PartSettings {
+        positions,
+        temperatures: temperatures.unwrap_or_default(),
+        faults,
+        deviations: deviations.unwrap_or_default(),
+        connections,
+    };
+    Ok((loaded, settings))
+}
+
 #[gen_stub_pyclass]
 #[pyclass(module = "kitest._kitest", name = "Design")]
 struct PyDesign {
@@ -112,44 +154,19 @@ impl PyDesign {
         deviations: Option<BTreeMap<String, f64>>,
         connections: Option<BTreeMap<String, String>>,
     ) -> PyResult<PyNetlist> {
-        let mut loaded = libraries
-            .iter()
-            .map(|path| ModelLibrary::load(Path::new(path)))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(raise::<ModelError>)?;
-        loaded.push(ModelLibrary::bundled());
-        let positions = positions
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(reference, actuation)| {
-                Ok((reference, actuation.into_inner()?))
-            })
-            .collect::<PyResult<Positions>>()?;
-        let faults = faults
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(reference, fault)| Ok((reference, parse(&fault)?)))
-            .collect::<PyResult<Faults>>()?;
-        let connections = connections
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(pin, node)| Ok((parse(&pin)?, node)))
-            .collect::<PyResult<Connections>>()?;
-        let settings = PartSettings {
+        let (libraries, settings) = netlist_inputs(
+            libraries,
             positions,
-            temperatures: temperatures.unwrap_or_default(),
+            temperatures,
             faults,
-            deviations: deviations.unwrap_or_default(),
+            deviations,
             connections,
-        };
+        )?;
         let netlist = self
             .inner
-            .netlist_with(&loaded, &settings)
+            .netlist_with(&libraries, &settings)
             .map_err(raise::<NetlistError>)?;
-        Ok(PyNetlist {
-            text: netlist.text,
-            defaulted: netlist.defaulted,
-        })
+        Ok(PyNetlist::from(netlist))
     }
 
     /// Every probe in the schematic, in component order.
@@ -171,6 +188,183 @@ impl PyDesign {
         let inner =
             self.inner.power(&supplies).map_err(raise::<SupplyError>)?;
         Ok(PyPower { inner })
+    }
+}
+
+/// Boards joined at their connectors and simulated as one design.
+///
+/// `boards` gives each design a name. A part or a net is written with the
+/// name of its board before it, such as `"card:R1"` or `"card:/OUT"`. No net
+/// is SPICE ground: a test gives 0 V to the ground net of one board.
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Bench")]
+struct PyBench {
+    inner: Bench,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyBench {
+    #[new]
+    fn new(boards: BTreeMap<String, PyRef<'_, PyDesign>>) -> PyResult<Self> {
+        let mut inner = Bench::new();
+        for (name, board) in &boards {
+            inner
+                .add(name, board.inner.clone())
+                .map_err(raise::<BenchError>)?;
+        }
+        Ok(Self { inner })
+    }
+
+    /// Plug connector `first` into connector `second`, each written as
+    /// `"card:J1"`.
+    ///
+    /// The mated pins are the same node unless `through` says what is between
+    /// them. Pins with the same number touch, and every numbered pin must be
+    /// on both connectors, unless `pins` gives the pin of `second` that each
+    /// pin of `first` touches. A mate that joins different nets of one board
+    /// raises `BenchError` unless `allow_shorts` is true.
+    #[pyo3(signature = (first, second, through = None, *, pins = None, allow_shorts = false))]
+    fn mate(
+        &mut self,
+        first: &str,
+        second: &str,
+        through: Option<ThroughArg>,
+        pins: Option<BTreeMap<String, String>>,
+        allow_shorts: bool,
+    ) -> PyResult<()> {
+        let mating = Mating {
+            through: through.map(Through::from).unwrap_or_default(),
+            pins,
+            allow_shorts,
+        };
+        self.inner
+            .mate(first, second, mating)
+            .map_err(raise::<BenchError>)
+    }
+
+    /// The SPICE netlist of every board and mate. The arguments are those of
+    /// `Design.netlist`, with the name of its board before each reference.
+    #[pyo3(signature = (libraries = Vec::new(), positions = None, temperatures = None, faults = None, deviations = None, connections = None))]
+    fn netlist(
+        &self,
+        libraries: Vec<String>,
+        positions: Option<BTreeMap<String, ActuationArg>>,
+        temperatures: Option<BTreeMap<String, f64>>,
+        faults: Option<BTreeMap<String, String>>,
+        deviations: Option<BTreeMap<String, f64>>,
+        connections: Option<BTreeMap<String, String>>,
+    ) -> PyResult<PyNetlist> {
+        let (libraries, settings) = netlist_inputs(
+            libraries,
+            positions,
+            temperatures,
+            faults,
+            deviations,
+            connections,
+        )?;
+        let netlist = self
+            .inner
+            .netlist_with(&libraries, &settings)
+            .map_err(raise::<NetlistError>)?;
+        Ok(PyNetlist::from(netlist))
+    }
+}
+
+/// Connector contacts, each with a resistance in ohms and an inductance in
+/// henries. Ground contacts have them too.
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Contacts", from_py_object)]
+#[derive(Clone)]
+struct PyContacts {
+    ohms: f64,
+    henries: f64,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyContacts {
+    #[new]
+    #[pyo3(signature = (*, ohms = 0.0, henries = 0.0))]
+    fn new(ohms: f64, henries: f64) -> Self {
+        Self { ohms, henries }
+    }
+}
+
+/// A cable with a transmission line for each signal.
+///
+/// `z0` is in ohms and `delay` in seconds. The return is the first contact
+/// that is ground on both boards. `ohms` is the resistance of each conductor,
+/// ground included. The lines do not couple to each other, and their loss does
+/// not change with frequency.
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Cable", from_py_object)]
+#[derive(Clone)]
+struct PyCable {
+    z0: f64,
+    delay: f64,
+    ohms: f64,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PyCable {
+    #[new]
+    #[pyo3(signature = (*, z0, delay, ohms = 0.0))]
+    fn new(z0: f64, delay: f64, ohms: f64) -> Self {
+        Self { z0, delay, ohms }
+    }
+}
+
+/// The subcircuit `name` in the SPICE file `library`, between two connectors.
+///
+/// Its ports are every contact on the first connector in pin order, then every
+/// contact on the second connector in the same order.
+#[gen_stub_pyclass]
+#[pyclass(module = "kitest._kitest", name = "Subcircuit", from_py_object)]
+#[derive(Clone)]
+struct PySubcircuit {
+    library: String,
+    name: String,
+}
+
+#[gen_stub_pymethods]
+#[pymethods]
+impl PySubcircuit {
+    #[new]
+    fn new(library: String, name: String) -> Self {
+        Self { library, name }
+    }
+}
+
+/// What a test puts between two connectors.
+#[derive(FromPyObject)]
+enum ThroughArg {
+    Contacts(PyContacts),
+    Cable(PyCable),
+    Subcircuit(PySubcircuit),
+}
+
+pyo3_stub_gen::impl_stub_type!(
+    ThroughArg = PyContacts | PyCable | PySubcircuit
+);
+
+impl From<ThroughArg> for Through {
+    fn from(through: ThroughArg) -> Self {
+        match through {
+            ThroughArg::Contacts(PyContacts { ohms, henries }) => {
+                Self::Contacts { ohms, henries }
+            }
+            ThroughArg::Cable(PyCable { z0, delay, ohms }) => {
+                Self::Cable { z0, delay, ohms }
+            }
+            ThroughArg::Subcircuit(PySubcircuit { library, name }) => {
+                Self::Subcircuit {
+                    library: library.into(),
+                    name,
+                }
+            }
+        }
     }
 }
 
@@ -437,6 +631,15 @@ impl PyCorner {
 struct PyNetlist {
     text: String,
     defaulted: Vec<String>,
+}
+
+impl From<Netlist> for PyNetlist {
+    fn from(netlist: Netlist) -> Self {
+        Self {
+            text: netlist.text,
+            defaulted: netlist.defaulted,
+        }
+    }
 }
 
 #[gen_stub_pymethods]
@@ -1153,6 +1356,7 @@ exception!(
     KitestError,
     "A design cannot be turned into a netlist."
 );
+exception!(BenchError, KitestError, "Boards cannot be joined.");
 exception!(SupplyError, KitestError, "Power rails cannot be resolved.");
 exception!(ProbeError, KitestError, "A probe cannot be read.");
 exception!(SimulationError, KitestError, "The simulator failed.");
@@ -1854,6 +2058,10 @@ fn _kitest(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyOutcome>()?;
     m.add_class::<PyDesign>()?;
     m.add_class::<PyActuation>()?;
+    m.add_class::<PyBench>()?;
+    m.add_class::<PyContacts>()?;
+    m.add_class::<PyCable>()?;
+    m.add_class::<PySubcircuit>()?;
     m.add_class::<PyNetlist>()?;
     m.add_class::<PyProbe>()?;
     m.add_class::<PyConfig>()?;
@@ -1889,6 +2097,7 @@ fn _kitest(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("ConfigError", py.get_type::<ConfigError>())?;
     m.add("ModelError", py.get_type::<ModelError>())?;
     m.add("NetlistError", py.get_type::<NetlistError>())?;
+    m.add("BenchError", py.get_type::<BenchError>())?;
     m.add("SupplyError", py.get_type::<SupplyError>())?;
     m.add("ProbeError", py.get_type::<ProbeError>())?;
     m.add("SimulationError", py.get_type::<SimulationError>())?;

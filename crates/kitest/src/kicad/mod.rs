@@ -1,6 +1,7 @@
 //! Reading KiCad schematics through `kicad-cli` and the schematic files.
 
 mod actuator;
+mod bench;
 mod connection;
 mod design;
 mod element;
@@ -23,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub use actuator::{Actuation, Position, PositionError, Positions};
+pub use bench::{Bench, BenchError, Mating, Through};
 pub use connection::{Connections, Pin, PinError};
 pub use design::{
     Component, Design, LibraryId, LibraryPart, LibraryPin, Net, Node, PinKind,
